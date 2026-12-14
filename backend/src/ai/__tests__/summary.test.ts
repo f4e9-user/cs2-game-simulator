@@ -42,8 +42,9 @@ describe('career summary facts', () => {
       result({ eventType: 'match', seriesStepKind: 'map', success: true }),
       result({ eventType: 'match', seriesStepKind: 'final', success: true }),
       result({ eventType: 'match', success: false, round: 2 }),
+      result({ eventType: 'match', choiceId: 'forfeit-injury', success: false, round: 3 }),
     ];
-    const summary = await narrator.summarize({ ...player(), round: 2 }, history, 'quiet_exit');
+    const summary = await narrator.summarize({ ...player(), round: 3 }, history, 'quiet_exit');
     expect(summary).toContain('事件成功率 100%');
     expect(summary).toContain('比赛 1 胜 1 负，胜率 50%');
     const prompt = buildSummaryPrompt(player(), history, 'quiet_exit');

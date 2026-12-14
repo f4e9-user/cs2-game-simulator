@@ -1,10 +1,11 @@
+import { recordPractice } from './talent.js';
+import { playLadder } from './ladder.js';
 import { getAction, type ActionDef, type ComboConsume } from '../data/actions.js';
 import { getTrait } from '../data/traits.js';
 import type {
   ActionResult,
   Buff,
   GameEventPublic,
-  GameSession,
   Player,
   RoundCombo,
   StatKey,
@@ -36,7 +37,8 @@ import {
 } from './resolver.js';
 import { applyStateDeltaModifiers, consumeTriggeredBuffs } from './stateModifiers.js';
 import { clampFatigue, clampFeel, clampStress, clampTilt, hashString } from './utils.js';
-import { assertNoActiveEventSequence } from './phase.js';
+import { assertNoActiveEventSequence, type RoutineSession } from './phase.js';
+import { clearBrokeTagIfFunded } from './tags.js';
 
 const INJURY_STATE_TAGS = ['minor-injury-risk', 'injury-warning', 'injury-limited', 'forced-rest'] as const;
 type InjuryStateTag = typeof INJURY_STATE_TAGS[number];
@@ -164,6 +166,8 @@ export function applyInjuryRiskTick(
     return next;
   }
 
+  // 旧存档可能已结束休养却仍有强制休养标签，不能让它阻止新的伤病预警。
+  if (next.tags.includes('forced-rest')) setInjuryState(next, null);
   const fatigue = next.volatile.fatigue ?? 0;
   const constitution = next.stats.constitution ?? 0;
   const current = highestInjuryState(next);
@@ -220,7 +224,7 @@ export interface ApplyActionResult {
 }
 
 export function applyAction(
-  session: GameSession,
+  session: RoutineSession,
   actionId: string,
   aiEvents?: any[],
   aiEventCache?: any,
@@ -286,6 +290,7 @@ export function applyAction(
   };
 
   const outcome = resolveChoice({
+    talent: session.talent,
     player: comboPlayer,
     event: syntheticEvent as any,
     choice: syntheticEvent.choices[0]! as any,
@@ -316,7 +321,7 @@ export function applyAction(
   }
 
   let growthSpent = (session.player.growthSpent ?? 0) + outcome.growthApplied;
-  if (growthSpent > GROWTH_CAP) growthSpent = GROWTH_CAP;
+  if (!session.talent && growthSpent > GROWTH_CAP) growthSpent = GROWTH_CAP;
 
   let buffs: Buff[] = consumeTriggeredBuffs(session.player.buffs ?? [], stateContext, {
     growthApplied: outcome.growthApplied > 0,
@@ -354,6 +359,7 @@ export function applyAction(
     ],
     roundCombos,
   };
+  recordPractice(nextPlayer, outcome.growthKey, outcome.growthApplied);
   const injuryEffects: string[] = [];
   const injuryContext =
     actionId.includes('rest') ||
@@ -362,7 +368,12 @@ export function applyAction(
       ? 'rest'
       : 'routine';
   nextPlayer = applyInjuryRiskTick(nextPlayer, injuryContext, injuryEffects);
+  clearBrokeTagIfFunded(nextPlayer);
 
+  const narrative = outcome.growthKey && outcome.growthApplied === 0
+    ? session.talent ? `${actionDef.label}完成，这次没看到明显进步。可以换个训练项目，或安排专项加练。`
+      : `${actionDef.label}完成。${growthSpent >= GROWTH_CAP ? '生涯成长已满' : '该属性已达上限'}，本次没有增加基础属性。`
+    : outcome.chosenOutcome.narrative;
   const actionResult: ActionResult = {
     actionId,
     actionLabel: actionDef.label,
@@ -370,10 +381,9 @@ export function applyAction(
     roll: outcome.roll,
     dc: outcome.dc,
     naturalRoll: outcome.naturalRoll,
-    narrative: injuryEffects.length > 0
-      ? `${outcome.chosenOutcome.narrative} ${injuryEffects.join('。')}`
-      : outcome.chosenOutcome.narrative,
+    narrative: injuryEffects.length > 0 ? `${narrative} ${injuryEffects.join('。')}` : narrative,
     feelChange: feel - volatile.feel,
+    tiltChange: tilt - volatile.tilt,
     fatigueChange: fatigue - volatile.fatigue,
     stressChange: stress - (session.player.stress ?? 0),
     growthKey: outcome.growthKey,
@@ -386,6 +396,11 @@ export function applyAction(
       .map((combo) => combo.label),
     statusEffects: injuryEffects.length > 0 ? injuryEffects : undefined,
   };
+  if (actionId === 'action-ranked-grind') {
+    const { ladder, report } = playLadder(session, outcome.success);
+    nextPlayer.ladder = ladder;
+    actionResult.narrative = report + actionResult.narrative;
+  }
 
   return {
     actionResult,

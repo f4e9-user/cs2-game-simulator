@@ -1,0 +1,124 @@
+{
+  "season": 6,
+  "debate": {
+    "higher": {
+      "id": "club-arctic-surge:starter-4",
+      "name": "Bluetide",
+      "clubs": [
+        "极地浪潮"
+      ],
+      "estimated": true,
+      "events": 12,
+      "matches": 24,
+      "strongMatches": 19,
+      "eliteMatches": 24,
+      "titles": 0,
+      "eliteTitles": 0,
+      "majorTitles": 0,
+      "mvps": 0,
+      "highlights": 7,
+      "rating": 1.16,
+      "rank": 4,
+      "score": 79.94,
+      "previousRank": 14
+    },
+    "lower": {
+      "id": "club-steppe-titan:starter-3",
+      "name": "Tulba",
+      "clubs": [
+        "草原泰坦"
+      ],
+      "estimated": true,
+      "events": 12,
+      "matches": 31,
+      "strongMatches": 23,
+      "eliteMatches": 31,
+      "titles": 3,
+      "eliteTitles": 3,
+      "majorTitles": 0,
+      "mvps": 2,
+      "highlights": 6,
+      "rating": 1.12,
+      "rank": 5,
+      "score": 79.45,
+      "previousRank": 16
+    },
+    "judge": "闻溪",
+    "reason": "奖杯是全队一起举的。只谈个人表现，我会投 Bluetide。这一年有 7 场比赛的焦点都是 Bluetide。",
+    "rebuttal": "Tulba 拿到 3 座大赛冠军，为什么还排在全年无冠的 Bluetide 后面？"
+  },
+  "discussion": [
+    {
+      "id": "ballot:6:lead",
+      "kind": "ranking",
+      "author": "赛场周刊",
+      "role": "媒体",
+      "text": "第 6 季年度 Top 20，Batat 摘得第一。前 3 名依次是 Batat、Daylane、Sate。",
+      "week": 1,
+      "season": 7
+    },
+    {
+      "id": "ballot:6:question",
+      "kind": "ranking",
+      "author": "单排到天亮",
+      "role": "普通玩家",
+      "text": "Bluetide 第 4，Tulba 第 5？全年没举过一次奖杯，真能排这么高？",
+      "week": 1,
+      "season": 7,
+      "replyTo": "ballot:6:lead"
+    },
+    {
+      "id": "ballot:6:stand",
+      "kind": "ranking",
+      "author": "整场看完再说",
+      "role": "观众",
+      "text": "Tulba 拿到 3 座大赛冠军，为什么还排在全年无冠的 Bluetide 后面？",
+      "week": 1,
+      "season": 7,
+      "replyTo": "ballot:6:question"
+    },
+    {
+      "id": "ballot:6:jury",
+      "kind": "ranking",
+      "author": "闻溪",
+      "role": "评委",
+      "text": "奖杯是全队一起举的。只谈个人表现，我会投 Bluetide。这一年有 7 场比赛的焦点都是 Bluetide。",
+      "week": 2,
+      "season": 7,
+      "replyTo": "ballot:6:question"
+    },
+    {
+      "id": "ballot:6:peer",
+      "kind": "ranking",
+      "author": "Daylane",
+      "role": "职业选手",
+      "text": "我会把票给 Tulba。回去看看他那些给队友补位的回合，数据表上找不到。",
+      "week": 2,
+      "season": 7,
+      "replyTo": "ballot:6:jury",
+      "playerId": "club-meteor-prime:starter-4"
+    },
+    {
+      "id": "ballot:6:callout",
+      "kind": "ranking",
+      "author": "Tulba",
+      "role": "职业选手",
+      "text": "我记住这个第 5 了。下次碰上 Bluetide，希望评委也在看。",
+      "week": 3,
+      "season": 7,
+      "replyTo": "ballot:6:jury",
+      "playerId": "club-steppe-titan:starter-3"
+    },
+    {
+      "season": 7,
+      "week": 21,
+      "tournamentId": "y7-major-01",
+      "id": "press:y7-major-01:debate",
+      "kind": "ranking",
+      "rankingSeason": 6,
+      "role": "观众",
+      "author": "决胜图见",
+      "text": "IEM Dallas Major 2032 · 半决赛，Tulba 随 草原泰坦 击败了 Bluetide 效力的 极地浪潮。第 6 季 Top 20 那期的评论区又热闹起来了。"
+    }
+  ]
+}

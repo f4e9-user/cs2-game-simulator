@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { shopActionCost } from '../../../shared/shopRules';
 import { formatMoney, formatTag } from '@/lib/format';
 import type { Player, ShopItem, ShopNegativeEvent } from '@/lib/types';
 
@@ -8,6 +9,8 @@ interface Props {
   item: ShopItem;
   price: number;
   player: Player;
+  busy: boolean;
+  error?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -22,6 +25,8 @@ function parseEffectChips(item: ShopItem): EffectChip[] {
   if (!e) return [];
 
   const chips: EffectChip[] = [];
+  const ap = shopActionCost(item.id);
+  if (ap) chips.push({ label: `消耗 ${ap} AP`, variant: 'neu' });
 
   if (e.fatigueDelta !== undefined) {
     const v = Math.round(e.fatigueDelta);
@@ -44,7 +49,7 @@ function parseEffectChips(item: ShopItem): EffectChip[] {
     const sign = v >= 0 ? '+' : '';
     // fame up = good (up), fame down = bad (down)
     const variant = e.fameDelta > 0 ? 'up' : e.fameDelta < 0 ? 'down' : 'neu';
-    chips.push({ label: `名气 ${sign}${v}`, variant });
+    chips.push({ label: `热度最多 ${sign}${v}`, variant });
   }
 
   if (e.constitutionDelta !== undefined) {
@@ -66,7 +71,7 @@ function parseEffectChips(item: ShopItem): EffectChip[] {
     const v = Math.round(e.moneyDelta);
     const sign = v >= 0 ? '+' : '';
     const variant = e.moneyDelta > 0 ? 'up' : e.moneyDelta < 0 ? 'down' : 'neu';
-    chips.push({ label: `资金 ${sign}${v}K`, variant });
+    chips.push({ label: `资金 ${sign}${formatMoney(v)}`, variant });
   }
 
   if (e.feelReset) {
@@ -74,7 +79,7 @@ function parseEffectChips(item: ShopItem): EffectChip[] {
   }
 
   if (e.buffAdd) {
-    chips.push({ label: `获得增益: ${e.buffAdd.label}`, variant: 'buff' });
+    chips.push({ label: `${e.buffAdd.label} · ${e.buffAdd.remainingUses} 次`, variant: 'buff' });
   }
 
   if (e.buffRemoveId) {
@@ -82,17 +87,17 @@ function parseEffectChips(item: ShopItem): EffectChip[] {
   }
 
   if (e.tagAdd) {
-    chips.push({ label: `获得标签: ${formatTag(e.tagAdd)}`, variant: 'neu' });
+    chips.push({ label: `获得 ${formatTag(e.tagAdd)}`, variant: 'neu' });
   }
 
   if (e.tagRemove) {
-    chips.push({ label: `移除标签: ${formatTag(e.tagRemove)}`, variant: 'neu' });
+    chips.push({ label: `移除 ${formatTag(e.tagRemove)}`, variant: 'neu' });
   }
 
   return chips;
 }
 
-export function ShopConfirmModal({ item, price, player, onConfirm, onCancel }: Props) {
+export function ShopConfirmModal({ item, price, player, busy, error, onConfirm, onCancel }: Props) {
   const effectChips = parseEffectChips(item);
   const negativeEvents = item.negativeEvents ?? [];
 
@@ -103,17 +108,17 @@ export function ShopConfirmModal({ item, price, player, onConfirm, onCancel }: P
         onCancel();
         return;
       }
-      if (e.key !== 'Enter') return;
+      if (e.key !== 'Enter' || busy || e.repeat || (e.target instanceof HTMLElement && e.target.closest('.modal button'))) return;
       e.preventDefault();
       onConfirm();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onCancel, onConfirm]);
+  }, [onCancel, onConfirm, busy]);
 
   return (
     <div className="modal-backdrop" onClick={onCancel}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={"确认购买" + item.name} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
         <div style={{
           fontSize: 11,
           fontWeight: 600,
@@ -122,7 +127,9 @@ export function ShopConfirmModal({ item, price, player, onConfirm, onCancel }: P
           color: 'var(--fg-2)',
           marginBottom: 4,
         }}>
-          商店
+          预计余额 {formatMoney(player.stats.money - price)}
+          {shopActionCost(item.id) > 0 && <> · 剩余 {player.actionPoints - shopActionCost(item.id)} AP</>}
+          {item.cooldownRounds > 0 && <> · 冷却 {item.cooldownRounds} 周</>}
         </div>
         <div style={{
           display: 'flex',
@@ -208,7 +215,7 @@ export function ShopConfirmModal({ item, price, player, onConfirm, onCancel }: P
                     borderRadius: 3,
                     marginRight: 6,
                   }}>
-                    {Math.round(ev.chance * 100)}% 概率
+                    {Math.round(ev.chance * negativeEvents.slice(0, i).reduce((p, event) => p * (1 - event.chance), 1) * 100)}% 概率
                   </span>
                   {ev.narrative}
                 </div>
@@ -217,6 +224,7 @@ export function ShopConfirmModal({ item, price, player, onConfirm, onCancel }: P
           </div>
         )}
 
+        {error && <div role="alert" style={{ color: 'var(--danger)', marginBottom: 10 }}>{error}</div>}
         <div style={{ display: 'flex', gap: 8 }}>
           <button
             type="button"
@@ -229,10 +237,11 @@ export function ShopConfirmModal({ item, price, player, onConfirm, onCancel }: P
           <button
             type="button"
             className="primary-button"
+            disabled={busy}
             onClick={onConfirm}
             style={{ flex: 2 }}
           >
-            确认购买
+            {busy ? '处理中…' : '确认购买'}
           </button>
         </div>
       </div>

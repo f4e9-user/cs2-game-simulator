@@ -1,3 +1,4 @@
+import { isFinishedMatch } from './summary.js';
 import type { Player, RoundResult, EventDef } from '../types.js';
 import { validateAiEvents } from '../validation/guard.js';
 import { derivePlayerTeamIdentities } from '../engine/teamIdentity.js';
@@ -32,7 +33,7 @@ export function analyzeEventGaps(player: Player, recentHistory: RoundResult[]): 
     gaps.push({ category: 'media', reason: '高名气但无媒体关注事件', urgency: 1, suggestedTone: '聚光灯下的压力' });
   }
 
-  const lastMatch = [...recentHistory].reverse().find((r) => r.eventId?.startsWith('tournament-'));
+  const lastMatch = [...recentHistory].reverse().find(isFinishedMatch);
   if (lastMatch && !lastMatch.success && !recentTypes.has('life')) {
     gaps.push({ category: 'life', reason: '赛事失利后缺乏生活/心理恢复事件', urgency: 2, suggestedTone: '低谷中的转机' });
   }
@@ -41,7 +42,7 @@ export function analyzeEventGaps(player: Player, recentHistory: RoundResult[]): 
     gaps.push({ category: 'life', reason: '极度疲劳但无休养相关事件', urgency: 2, suggestedTone: '身体发出的警告' });
   }
 
-  if (player.rivals.length > 0 && !recentTypes.has('rival')) {
+  if (player.rivals.some(r => r.clubId) && !recentTypes.has('rival')) {
     gaps.push({ category: 'rival', reason: '有宿敌但近期无对抗事件', urgency: 1, suggestedTone: '暗流涌动的对手' });
   }
 
@@ -54,7 +55,7 @@ export function buildEventGenPrompt(input: AiEventGenInput): string {
 
   const recentSummary = recentHistory.slice(-3).map((r) => {
     const preview = r.narrative.length > 20 ? r.narrative.slice(0, 20) + '…' : r.narrative;
-    return `[${r.success ? '赢' : '输'}] ${r.eventTitle} — ${preview}`;
+    return `[${r.success ? '顺利' : '遇阻'}] ${r.eventTitle} — ${preview}`;
   }).join('\n') || '暂无近期战绩';
   const playerIdentities = player.roster ? derivePlayerTeamIdentities(player, player.roster) : [];
   const playerIdentityLabel = player.visibleTeamIdentity ?? (playerIdentities.join('/') || 'ordinary');
@@ -75,7 +76,8 @@ export function buildEventGenPrompt(input: AiEventGenInput): string {
     `阶段：${player.stage}，回合：${player.round}`,
     `压力：${player.stress}，名气：${player.fame}`,
     `手感：${player.volatile.feel}，心态波动：${player.volatile.tilt}，疲劳：${player.volatile.fatigue}`,
-    `金钱：${player.stats.money}`,
+    `生活状态：${player.stats.money < 10 ? '手头紧张' : player.stats.money < 200 ? '日常开支有保障' : '有一定积蓄'}`,
+    ...(player.investment?.news ? [`本周行业信息：${player.investment.news}`] : []),
     ...(player.team ? [`战队：${player.team.name}（信任度 ${player.teamTrust}）`] : ['当前无战队']),
     ...(player.team ? [
       `队内定位：${player.team.teamStatus ?? 'starter'}`,
@@ -83,17 +85,21 @@ export function buildEventGenPrompt(input: AiEventGenInput): string {
       `队友可见身份：${teammateIdentities}`,
     ] : []),
     '',
+    ...(player.pendingMatch?.rivalry ? [`本场真实交锋背景：${player.pendingMatch.rivalry}`] : []),
+    '- 只有本场提供了交锋背景才能写双方的旧事。不得编造结怨原因、恶意行为、球员动机或未结算的赛果。',
     '【最近事件】',
     recentSummary,
     ...(worldStorylines.length > 0 ? [
       '',
       '【世界战队故事线】',
       ...worldStorylines.slice(0, 6),
+      '媒体爆料暂未获证实，不能提前确认撤资或解散。不得编造财务数字、经营状态或俱乐部公告。',
+      '官号互动和评选争论只是观点。不得改写年度排名，虚构选手私生活，或把约战当成已经安排或打完的比赛。',
       '这些故事线只能作为背景和事件氛围，不允许直接改写世界战队状态。',
     ] : []),
     '',
     '【设计要求】',
-    '- 生成 2-3 个事件，每个事件必须包含：id, type, title, narrative, stages, difficulty, choices(2-4个)',
+    '- 只生成 1 个简短的单步事件，恰好两种选择。必须包含：id, type, title, narrative, stages, difficulty, choices(2个)',
     `- type 必须是以下之一：life / media / stress / rival / team / tournament-context`,
     '- 如果玩家有 pendingMatch，优先生成 tournament-context；必须包含 contextPhase:["pre-match"] 或 ["post-match"]，并包含 triggerReason',
     '- tournament-context 只能写赛前准备、赛后复盘、媒体、更衣室和个人压力；禁止写正在比赛中的内容',
@@ -106,9 +112,9 @@ export function buildEventGenPrompt(input: AiEventGenInput): string {
     '- 每个 choice 必须包含 check 字段，格式为 {"primary": "属性名", "dc": 数字}',
     '- primary 可选属性：intelligence / agility / experience / money / mentality / constitution',
     '- dc 范围 4-16',
-    '- coreGrowth 只允许 intelligence / agility / experience / mentality / constitution，单个属性变化绝对值不超过 3',
+    '- 不写 coreGrowth，训练和比赛才结算能力成长',
     '- stateDelta 可包含 stress(-10 到 10), fatigue(-20 到 20), feel(-2 到 2), tilt(-2 到 2)',
-    '- resourceDelta 可包含 money(-20 到 20), fame(-20 到 20)',
+    '- 不写 resourceDelta，不得发钱、扣钱、改声望或承诺奖励，只写情境和状态变化。不要虚构伤病、签约、赛果或真实人名',
     '- 禁止修改 stage、tags 等元数据',
     '- 队内政治事件必须尊重身份：普通选手只能站队/调停/沉默，不能决定训练方向、换人、转会、合同或预算',
     '- 明星选手只能表达资源倾斜、自由度或阵容分工建议；不能直接点名签人或踢人',
@@ -120,7 +126,7 @@ export function buildEventGenPrompt(input: AiEventGenInput): string {
     '- 多步骤 AI 事件不能代替比赛结算，不能包含 tournament-* 比赛结果，不能修改 stage',
     '',
     '严格输出 JSON 数组，不加任何其他内容：',
-    '[{"id":"ai-example","type":"life","title":"...","narrative":"...","stages":["rookie"],"difficulty":3,"choices":[{"id":"c1","label":"...","description":"...","check":{"primary":"mentality","dc":8},"success":{"narrative":"...","coreGrowth":{"mentality":1}},"failure":{"narrative":"...","stateDelta":{"stress":2}}}]}]',
+    '[{"id":"ai-example","type":"life","title":"...","narrative":"...","stages":["rookie"],"difficulty":3,"choices":[{"id":"c1","label":"...","description":"...","check":{"primary":"mentality","dc":8},"success":{"narrative":"...","stateDelta":{"stress":-2}},"failure":{"narrative":"...","stateDelta":{"stress":2}}}]}]',
     '[{"id":"ai-tournament-example","type":"tournament-context","contextPhase":["pre-match"],"triggerReason":"当前有报名赛事且压力偏高","title":"...","narrative":"...","stages":["youth"],"difficulty":3,"choices":[{"id":"c1","label":"...","description":"...","check":{"primary":"mentality","dc":8},"success":{"narrative":"...","stateDelta":{"stress":-3}},"failure":{"narrative":"...","stateDelta":{"stress":4}}}]}]',
   ].join('\n');
 }

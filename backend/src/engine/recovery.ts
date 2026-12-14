@@ -8,10 +8,10 @@ export function processRecoverySystems(
   eventId: string,
   effects?: string[],
   choiceDef?: ChoiceDef,
-  options?: { processLivingEconomy?: boolean },
+  options?: { processLivingEconomy?: boolean; rng?: () => number },
 ): void {
   if (options?.processLivingEconomy) {
-    processLivingEconomy(player, effects);
+    processLivingEconomy(player, effects, { rng: options.rng });
   }
   processLoanRepayment(player, effects);
 

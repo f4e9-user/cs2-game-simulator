@@ -1,19 +1,21 @@
+import { currentRivalry } from './chronicle.js';
+import { investmentValue } from '../../../shared/investment.js';
 import { PROMOTION_EVENTS, getEventById, getEventRegistry } from '../data/events/index.js';
-import { getGate } from './stages.js';
+import { isPoachEvent, poachEvent, poachTarget } from './poach.js';
+import { availablePromotionGate } from './stages.js';
 import { getTrait } from '../data/traits.js';
 import { CLUBS } from '../data/clubs.js';
 import { getClubProfile } from '../data/clubProfiles.js';
-import {
-  derivePlayerTeamIdentities,
-  deriveTeammateIdentities,
-} from './teamIdentity.js';
+import { derivePlayerTeamIdentities } from './teamIdentity.js';
+import { findTeammateByIdentity, resolveTeamEventTargets } from './team.js';
 import { calcSynergyBonus } from './synergy.js';
-import { deriveRolePressure } from './roleTransition.js';
+import { deriveRolePressure, transitionTargets } from './roleTransition.js';
 import type { AiEventPickCandidate } from '../ai/eventCache.js';
-import type { EventDef, EventType, GameSession, Player, Rival, Teammate, TeammateRole, PendingMatch, ClubTier, LeaderboardTeam, TeamIdentity, RoundPlan, ThemeGroup } from '../types.js';
+import type { EventDef, EventType, GameSession, Player, Rival, Teammate, PendingMatch, LeaderboardTeam, TeamIdentity, RoundPlan, ThemeGroup } from '../types.js';
 import { pickTournamentContextEvent } from './tournamentContext.js';
 import { effectiveHousingEventWeightMultiplier, housingEventTags } from './housing.js';
 import { roundPlanFit } from './roundPlan.js';
+import { amateurEventEligible, personalizeAmateurEvent } from './amateurEvents.js';
 
 export interface EventContext {
   player: Player;
@@ -24,6 +26,7 @@ export interface EventContext {
   aiEvents?: EventDef[];
   aiEventCandidates?: AiEventPickCandidate[];
   excludedTypes?: EventType[];
+  include?: (event: EventDef) => boolean;
   excludedEventIds?: string[];
   roundPlan?: RoundPlan;
   session?: GameSession;
@@ -33,15 +36,6 @@ function playerHasTeamIdentity(player: Player, identity: TeamIdentity): boolean 
   if (player.visibleTeamIdentity === identity) return true;
   if (player.visibleTeamIdentity === 'star-caller' && (identity === 'star' || identity === 'caller')) return true;
   return derivePlayerTeamIdentities(player, player.roster ?? []).includes(identity);
-}
-
-function teammateHasTeamIdentity(player: Player, teammate: Teammate, identity: TeamIdentity): boolean {
-  if (teammate.visibleIdentity === identity) return true;
-  return deriveTeammateIdentities(teammate, player.roster ?? []).includes(identity);
-}
-
-function teammateWithIdentity(player: Player, identity: TeamIdentity): Teammate | undefined {
-  return (player.roster ?? []).find((tm) => teammateHasTeamIdentity(player, tm, identity));
 }
 
 function rebuildActiveThreshold(player: Player): number {
@@ -54,21 +48,12 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
   // Stress is now 0-100; 60+ counts as "stressed".
   if (player.stress >= 60) out.push('stressed');
   if (player.fame >= 15) out.push('famous');
+  const context = player.tournamentContext;
+  if (context?.phase === 'post-match' && context.lastMatchResult?.won === false) {
+    out.push('recent-tournament-loss');
+  }
   if (player.stats.money <= 1) out.push('cash-strapped');
   if (player.stats.constitution <= 2) out.push('frail');
-  // ── 特质派生 tag ───────────────────────────────────────────────
-  // elite-prospect：有"枪法天才"(aim-god) 或 "天梯之王"(ranked-warrior) 特质
-  const traitTags = player.traits.flatMap((id) => getTrait(id)?.tags ?? []);
-  if (traitTags.includes('aimer') || traitTags.includes('solo')) {
-    out.push('elite-prospect');
-  }
-
-  // ── 参赛经验 tag ───────────────────────────────────────────────
-  // has-open-match-exp：参加过 B/A 级赛事合计超过1次（被星探发现的前提）
-  const tp = player.tierParticipations ?? {};
-  const openMatchCount = (tp['b'] ?? 0) + (tp['a'] ?? 0);
-  if (openMatchCount > 1) out.push('has-open-match-exp');
-
   // ── 战队申请系统 tag ─────────────────────────────────────────────
   const app = player.pendingApplication;
   // interview-pending 存在时说明已收到回复并等待面试，不再重复合成 application-response-ready
@@ -84,8 +69,7 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
   ) {
     out.push('application-youth-score-ready');
   }
-  // interview-pending 由 chain-club-response 成功后写入，独立于 pendingApplication
-  if (player.tags.includes('interview-pending')) {
+  if (app && player.tags.includes('interview-pending')) {
     out.push('interview-ready');
   }
 
@@ -97,6 +81,10 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
   // ── 在队生命周期 tag ──────────────────────────────────────────────
   if (player.team) {
     out.push('has-team');
+    if ((player.activeRole === 'AWPer' || player.preferredRole === 'AWPer') &&
+        player.roster?.some((teammate) => teammate.role === 'AWPer')) {
+      out.push('awp-role-overlap');
+    }
     const teamRuntime = session?.worldClubs?.runtimeByClubId?.[player.team.clubId];
     if (teamRuntime?.pendingStoryFlags?.includes('incoming-signing-pending')) {
       out.push('incoming-signing-competition');
@@ -109,8 +97,8 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
     }
     const playerIsCaller = playerHasTeamIdentity(player, 'caller');
     const playerIsStar = playerHasTeamIdentity(player, 'star');
-    const starTeammate = teammateWithIdentity(player, 'star');
-    const callerTeammate = teammateWithIdentity(player, 'caller');
+    const starTeammate = findTeammateByIdentity(player, 'star');
+    const callerTeammate = findTeammateByIdentity(player, 'caller');
     if (player.visibleTeamIdentity === 'star-caller' || (playerIsCaller && playerIsStar)) {
       out.push('player-star-caller');
     } else {
@@ -155,36 +143,20 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
     ) {
       out.push('team-lineup-advice-risk');
     }
-    // 合约到期（每 48 回合）
-    if ((player.round - player.team.joinedRound) > 0 &&
-        (player.round - player.team.joinedRound) % 48 === 0) {
+    // The first contract lasts 48 weeks. Later terms use the renewal cooldown.
+    // A full tournament week must not silently skip the annual negotiation.
+    if (player.round - player.team.joinedRound >= 48 && !player.tags.includes('contract-cd')) {
       out.push('contract-up');
     }
-    // 连败 3+ = 面临被踢
-    if ((player.consecutiveLosses ?? 0) >= 3) {
+    // Signed rosters use the whole-team review. Never remove a registered starter.
+    if (!player.management?.contract && !player.pendingMatch && (player.consecutiveLosses ?? 0) >= 3) {
       out.push('losing-streak');
     }
-    // 更高档俱乐部挖角：检查是否有更高档且满足门槛的俱乐部
-    const tierOrder: ClubTier[] = ['youth', 'semi-pro', 'pro', 'top'];
-    const currentIdx = tierOrder.indexOf(player.team.tier);
-    const stageOrder = ['rookie', 'youth', 'second', 'pro', 'retired'];
-    const playerIdx = stageOrder.indexOf(player.stage);
-    const hasPromote = CLUBS.some((c) => {
-      const reqIdx = stageOrder.indexOf(c.requiredStage);
-      if (playerIdx < reqIdx) return false;
-      if (c.requiredFame !== undefined && (player.fame ?? 0) < c.requiredFame) return false;
-      return tierOrder.indexOf(c.tier) > currentIdx;
-    });
-    if (hasPromote) out.push('promote-eligible');
   }
 
   // ── 对手联动 tag ───────────────────────────────────────────────────
-  // rival-scout-eligible: 无战队 + 名气≥20 + 有公开赛经验 → 星探有机会发现你
-  if (!player.team && (player.fame ?? 0) >= 20 && openMatchCount > 1) {
-    out.push('rival-scout-eligible');
-  }
   // rival-match-pressure: 有战队 + 有待打赛事 → 赛前对手战术互动
-  if (player.team && player.pendingMatch) {
+  if (session && currentRivalry({ player, worldClubs: session.worldClubs, activeTournamentInstance: session.activeTournamentInstance })) {
     out.push('rival-match-pressure');
   }
 
@@ -202,7 +174,8 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
   if (familyCrisisTriggerable) out.push('needs-family-crisis');
 
   // ── 破产救济 tag ───────────────────────────────────────────────
-  const bailoutReady =
+  const liquid = investmentValue(player.investment) >= 1;
+  const bailoutReady = !liquid &&
     (player.stats.money ?? 0) <= 0 &&
     (player.consecutiveBrokeRounds ?? 0) >= 2 &&
     (player.bailoutCooldown ?? 0) <= 0;
@@ -210,7 +183,7 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
     out.push('needs-bailout');
   }
 
-  const teamBailoutReady =
+  const teamBailoutReady = !liquid &&
     player.team &&
     (player.stats.money ?? 0) <= 0 &&
     (player.teamBailoutCooldown ?? 0) <= 0;
@@ -218,8 +191,7 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
 
   // ── 角色转型 tag ──────────────────────────────────────────────────
   if (player.preferredRole && !player.roleTransition && !player.roleCrystallized) {
-    const allRoles: TeammateRole[] = ['IGL', 'AWPer', 'Entry', 'Support', 'Lurker'];
-    if (allRoles.some((r) => hasRoleTransitionMainTrigger(player, r))) {
+    if (transitionTargets(player).some((role) => role === 'AWPer' || role === 'IGL')) {
       out.push('role-transition-eligible');
     }
   }
@@ -247,32 +219,6 @@ function dynamicTags(player: Player, session?: GameSession): string[] {
   }
 
   return out;
-}
-
-const ROLE_STAT_REQUIREMENT: Record<TeammateRole, { stat: keyof Player['stats']; min: number }> = {
-  IGL: { stat: 'intelligence', min: 12 },
-  AWPer: { stat: 'agility', min: 12 },
-  Entry: { stat: 'agility', min: 10 },
-  Support: { stat: 'mentality', min: 10 },
-  Lurker: { stat: 'intelligence', min: 10 },
-};
-
-export { ROLE_STAT_REQUIREMENT };
-
-function canTransitionTo(player: Player, role: TeammateRole): boolean {
-  if (player.preferredRole === role) return false;
-  const req = ROLE_STAT_REQUIREMENT[role];
-  if (!req) return false;
-  return (player.stats[req.stat] ?? 0) >= req.min;
-}
-
-function hasRoleTransitionMainTrigger(player: Player, role: TeammateRole): boolean {
-  if (!canTransitionTo(player, role)) return false;
-  if (!player.team || !player.roster) return false;
-  if (role !== 'IGL' && role !== 'AWPer') return false;
-  const filledRoles = new Set(player.roster.map((tm) => tm.role));
-  if (player.activeRole) filledRoles.add(player.activeRole);
-  return !filledRoles.has(role);
 }
 
 function stateWeight(e: EventDef, player: Player): number {
@@ -319,7 +265,7 @@ function stateWeight(e: EventDef, player: Player): number {
   // 有战队时 team 类事件权重提升
   if (player.team && e.type === 'team') w *= 1.6;
   if (player.team && e.id.startsWith('team-politics-')) {
-    const politics = getClubProfile(player.team.clubId, player.team.tier).politicsBias;
+    const politics = getClubProfile(player.team.orgId ?? player.team.clubId, player.team.tier).politicsBias;
     if (e.requireTags?.includes('team-caller-star-conflict-risk')) {
       w *= politics.conflictRisk * politics.starWeight / Math.max(0.5, politics.coachControl);
     } else if (e.requireTags?.includes('team-star-caller-conflict-risk')) {
@@ -414,7 +360,7 @@ export function buildInjuryAwareTournamentEvent(pm: PendingMatch): EventDef {
     id: `tourney-injury-${pm.tournamentId}-${pm.stageIndex}`,
     type: 'match',
     title: `伤病未愈 — ${pm.name}`,
-    narrative: `队医建议你继续休养，但 ${pm.name} 第 ${pm.stageIndex + 1} 阶段已经排到本周。你必须决定怎么处理。`,
+    narrative: `医生建议你继续休养，但 ${pm.name} 第 ${pm.stageIndex + 1} 阶段已经排到本周。你必须决定怎么处理。`,
     stages: ['rookie', 'youth', 'second', 'pro'],
     difficulty: 2,
     choices: [
@@ -429,7 +375,7 @@ export function buildInjuryAwareTournamentEvent(pm: PendingMatch): EventDef {
       {
         id: 'reduce-role',
         label: '降低承担',
-        description: '有战队时更合理，减少关键位责任，队伍胜率和个人数据都会下降。',
+        description: '让队友多承担一些关键回合，队伍胜率和个人数据都会下降。',
         check: { primary: 'mentality', secondary: 'experience', dc: 0 },
         success: { narrative: '' },
         failure: { narrative: '' },
@@ -446,20 +392,83 @@ export function buildInjuryAwareTournamentEvent(pm: PendingMatch): EventDef {
   };
 }
 
+function wonForCurrentClub(player: Player, session?: GameSession) {
+  // A routine win can have no remaining post-match prompts. In that case
+  // the match receipt still records which team the interview belongs to.
+  const last = session?.history.at(-1);
+  if (last?.matchStats) {
+    return last.success && last.seriesStepKind !== 'map' && (last.playedRound ?? last.round) === player.round &&
+      last.teamSnapshot?.clubId === player.team?.clubId;
+  }
+  const context = player.tournamentContext;
+  return context?.phase === 'post-match' && !!context.lastMatchResult?.won &&
+    (context.expiresAtRound === undefined || context.expiresAtRound >= player.round);
+}
+
 export function pickEvent(ctx: EventContext): EventDef | null {
   const { player, recentEventIds, rng, aiEvents, aiEventCandidates, excludedTypes, excludedEventIds, roundPlan } = ctx;
   const planWeight = (event: EventDef) => roundPlanFit(event, roundPlan, player, ctx.recentThemeGroups ?? []);
-  const isExcluded = (event: EventDef) => excludedTypes?.includes(event.type) ?? false;
+  const isExcluded = (event: EventDef) => !!excludedTypes?.includes(event.type) || !!(ctx.include && !ctx.include(event));
   const isExcludedId = (event: EventDef) => excludedEventIds?.includes(event.id) ?? false;
-  const realTags = new Set(player.tags);
+  const buyer = poachTarget(player, ctx.session);
+  const promotion = player.pendingOffer || player.pendingApplication || player.tags.includes('transfer-ban')
+    ? undefined : availablePromotionGate(player);
+  const hasTeamTargets = (event: EventDef) => {
+    if (event.id.startsWith('amateur-')) return amateurEventEligible(player, event.id, roundPlan);
+    // Old scouting scenes only set a tag or charged travel. Keep their IDs
+    // available to resolve saved choices, and source new offers from the world.
+    if (event.id === 'tryout-invite' || event.id === 'chain-rival-scout') return false;
+    if (event.id.startsWith('promotion-')) return event.id === promotion?.promotionEventId;
+    // A former pro retains their stage even when they no longer have a club.
+    if (!player.team && (event.type === 'team' || event.id.startsWith('chain-rebuild-') ||
+        event.requireTags?.includes('has-team'))) return false;
+    if (event.id === 'media-post-game-interview' && !wonForCurrentClub(player, ctx.session)) return false;
+    if (event.id === 'chain-contract-renewal' && (player.pendingOffer || player.pendingMatch)) return false;
+    if ((event.id === 'chain-team-conflict' || event.id === 'chain-team-fired') && player.pendingMatch) return false;
+    if (event.id.startsWith('chain-teammate-transfer-') &&
+        !player.roster?.some(m => m.id === player.pendingDeparture?.slotId)) return false;
+    if (event.id.startsWith('chain-club-')) {
+      if (player.team || player.pendingOffer) return false;
+      if (event.id === 'chain-club-rejected') return !player.pendingApplication;
+      const app = player.pendingApplication;
+      if (!app) return false;
+      if (event.id.startsWith('chain-club-interview')) {
+        return player.round >= app.responseRound && player.tags.includes('interview-pending');
+      }
+      if (event.id === 'chain-club-response' || event.id === 'chain-club-youth-score') {
+        const scored = player.stage === 'rookie' && app.path === 'youth-score';
+        return player.round >= app.responseRound && !player.tags.includes('interview-pending') &&
+          event.id === (scored ? 'chain-club-youth-score' : 'chain-club-response');
+      }
+    }
+    // Keep old event IDs resolvable for in-progress saves. A sporting rivalry
+    // alone cannot establish misconduct or a network incident.
+    if (event.id === 'rival-troll-army' || event.id === 'rival-network-attack') return false;
+    if (event.id === 'rival-pubg-trash-talk') return !!player.rivals[0]?.clubId;
+    if (isPoachEvent(event.id)) {
+      return Boolean(buyer && !event.forbidTags?.some((tag) => player.tags.includes(tag)) &&
+        (event.id === 'chain-rival-poach' || buyer.tier !== player.team?.tier));
+    }
+    if (event.id === 'chain-role-transition-start') return transitionTargets(player).length > 0;
+    return event.type !== 'team' || resolveTeamEventTargets(player, event) !== null;
+  };
   const synthTags = new Set([...player.tags, ...dynamicTags(player, ctx.session)]);
+  if (buyer) synthTags.add('promote-eligible');
+  else synthTags.delete('promote-eligible');
   const weightedAiCandidates = aiEventCandidates ?? aiEvents?.map((event) => ({ event, weightMultiplier: 1 })) ?? [];
   const candidateAiEvents = weightedAiCandidates.map((candidate) => candidate.event);
   const aiWeightById = new Map(weightedAiCandidates.map((candidate) => [candidate.event.id, candidate.weightMultiplier]));
+  // Different skin stories can otherwise fill every decision in a money/life week.
+  const alreadyHadSkinStory = ctx.roundPlan?.servedEventIds.some((id) => id.startsWith('skin-'));
+  const alreadyHadWorldStory = ctx.roundPlan?.servedEventIds.some((id) => id.startsWith('ai-world-'));
   const pool = [
     ...getEventRegistry().getAll().filter((event) => event.type !== 'tournament-context'),
     ...candidateAiEvents,
-  ].filter((event) => !isExcluded(event) && !isExcludedId(event));
+  ].filter((event) => !isExcluded(event) && !isExcludedId(event) && hasTeamTargets(event) &&
+    !(alreadyHadSkinStory && event.id.startsWith('skin-')) &&
+    !(alreadyHadWorldStory && event.id.startsWith('ai-world-')))
+    .map((event) => buyer && isPoachEvent(event.id) ? poachEvent(event, buyer, player)
+      : event.id.startsWith('amateur-') ? personalizeAmateurEvent(player, event) : event);
 
   // 赛事隔离：阻断晋级事件和随机事件
   if (player.pendingMatch) {
@@ -470,20 +479,29 @@ export function pickEvent(ctx: EventContext): EventDef | null {
       if (excludedTypes?.includes('match')) return null;
       if ((player.restRounds ?? 0) > 0) {
         const injuryEvent = buildInjuryAwareTournamentEvent(player.pendingMatch);
-        if (!isExcludedId(injuryEvent)) return injuryEvent;
+        if (!isExcluded(injuryEvent) && !isExcludedId(injuryEvent)) return injuryEvent;
         return null;
       }
       const e = getEventById(`tournament-${player.pendingMatch.tournamentId}--${player.pendingMatch.stageIndex}`) ?? null;
-      if (e && !isExcludedId(e)) return e;
+      if (e && !isExcluded(e) && !isExcludedId(e)) return e;
       return null;
     }
-    const tournamentContextEvent = pickTournamentContextEvent(player, candidateAiEvents);
-    if (tournamentContextEvent && !isExcludedId(tournamentContextEvent)) return tournamentContextEvent;
+    // A full calendar can alternate matches and preparation for a whole
+    // season. A promised role trial may replace optional preparation.
+    if (!synthTags.has('role-transition-resolve')) {
+      const tournamentContextEvent = pickTournamentContextEvent(player, candidateAiEvents, {
+        rng,
+        history: ctx.session?.history ?? recentEventIds.map((eventId) => ({ eventId })),
+      });
+      if (tournamentContextEvent && !isExcluded(tournamentContextEvent) && !isExcludedId(tournamentContextEvent)) return tournamentContextEvent;
+    }
   }
 
   if (player.forceNextEvent) {
-    const forcedEvent = getEventById(player.forceNextEvent);
-    if (forcedEvent && !isExcluded(forcedEvent) && !isExcludedId(forcedEvent)) return forcedEvent;
+    const forcedEvent = isPoachEvent(player.forceNextEvent)
+      ? pool.find((event) => event.id === player.forceNextEvent)
+      : getEventById(player.forceNextEvent);
+    if (forcedEvent && !isExcluded(forcedEvent) && !isExcludedId(forcedEvent) && hasTeamTargets(forcedEvent)) return forcedEvent;
   }
 
   if (synthTags.has('incoming-signing-competition')) {
@@ -571,13 +589,9 @@ export function pickEvent(ctx: EventContext): EventDef | null {
     }
   }
 
-  // Promotion pending: inject the stage-specific narrative event.
-  if (player.promotionPending) {
-    const gate = getGate(player.stage);
-    if (gate) {
-      const ev = PROMOTION_EVENTS.find((e) => e.id === gate.promotionEventId);
-      if (ev && !isExcluded(ev) && !isExcludedId(ev)) return ev;
-    }
+  if (promotion) {
+    const ev = PROMOTION_EVENTS.find((e) => e.id === promotion.promotionEventId);
+    if (ev && !isExcluded(ev) && !isExcludedId(ev)) return ev;
   }
 
   // 面试优先：interview-ready 时直接注入对应面试事件，不参与随机池竞争
@@ -642,6 +656,25 @@ export function pickEvent(ctx: EventContext): EventDef | null {
     if (pressureEvent && !isExcluded(pressureEvent) && !isExcludedId(pressureEvent)) return pressureEvent;
   }
 
+  // The trial has zero random weight. Deliver it on the first available
+  // non-match week instead of leaving the player in training indefinitely.
+  if (synthTags.has('role-transition-resolve')) {
+    const trial = pool.find((event) => event.id === 'chain-role-transition-resolve');
+    if (trial && trial.stages.includes(player.stage)) return trial;
+  }
+
+  if (synthTags.has('contract-up') && player.team && !player.pendingMatch && !player.pendingOffer) {
+    const renewal = pool.find((event) => event.id === 'chain-contract-renewal');
+    if (renewal?.stages.includes(player.stage)) return renewal;
+  }
+
+  // Elimination and the final clear pendingMatch. Allow one debrief from
+  // that tournament on a free week, after mandatory appointments.
+  if (!player.pendingMatch && player.tournamentContext?.phase === 'post-match') {
+    const debrief = pickTournamentContextEvent(player);
+    if (debrief && !isExcluded(debrief) && !isExcludedId(debrief)) return debrief;
+  }
+
   if (
     synthTags.has('team-caller-star-conflict-risk') ||
     synthTags.has('team-star-caller-conflict-risk') ||
@@ -677,15 +710,18 @@ export function pickEvent(ctx: EventContext): EventDef | null {
     if (roleTransitionStart && !isExcluded(roleTransitionStart) && !isExcludedId(roleTransitionStart)) return roleTransitionStart;
   }
 
-  const eligible = pool.filter((e) => {
-    if (e.type === 'rest') return false;
-    if (e.type === 'routine') return false; // 日常行动改为行动面板，不再随机出现
+  const optional = pool.filter((e) => {
+    if (e.type === 'rest' || e.type === 'routine') return false;
+    // Only their owning flows can schedule these scenes. Otherwise the
+    // minimum positive weight could replay an onboarding after a transfer.
+    if (e.id === 'chain-team-joined' || e.id.endsWith('-onboarding') ||
+        e.id === 'chain-contract-renewal' || e.id === 'chain-role-transition-resolve') return false;
     if (!e.stages.includes(player.stage)) return false;
-    if (recentEventIds.includes(e.id)) return false;
     if (e.requireTags?.some((t) => !synthTags.has(t))) return false;
     if (e.forbidTags?.some((t) => synthTags.has(t))) return false;
     return true;
   });
+  const eligible = optional.filter(e => !recentEventIds.includes(e.id));
 
   const aiEligible = eligible.filter((e) => aiWeightById.has(e.id));
   if (aiEligible.length > 0 && rng() < 0.6) {
@@ -694,16 +730,8 @@ export function pickEvent(ctx: EventContext): EventDef | null {
   }
 
   if (eligible.length === 0) {
-    const fallback = pool.filter(
-      (e) =>
-        e.type !== 'rest' &&
-        e.type !== 'routine' &&
-        e.stages.includes(player.stage) &&
-        !e.requireTags?.some((t) => !synthTags.has(t)) &&
-        !e.forbidTags?.some((t) => synthTags.has(t)),
-    );
-    if (fallback.length === 0) return null;
-    const picked = weightedPick(fallback, rng, (e) => stateWeight(e, player) * planWeight(e));
+    if (optional.length === 0) return null;
+    const picked = weightedPick(optional, rng, (e) => stateWeight(e, player) * planWeight(e));
     if (!isExcludedId(picked)) return picked;
     return null;
   }
@@ -758,6 +786,14 @@ export function substituteTransferTarget(text: string, name: string): string {
   return text.replace(/\{transferTarget\}/g, name);
 }
 
+export function careerWarning(choice: EventDef['choices'][number]): string | undefined {
+  const end = [choice.success, choice.failure].find((outcome) => outcome?.progression?.endRun);
+  if (!end) return undefined;
+  return end.progression?.endReason?.startsWith('banned_')
+    ? '可能被永久禁赛，直接结束本次生涯。'
+    : '可能直接结束本次生涯。';
+}
+
 export function toPublicEvent(
   e: EventDef,
   rivals: Rival[] = [],
@@ -780,6 +816,7 @@ export function toPublicEvent(
       id: c.id,
       label: subMaybe(c.label),
       description: subMaybe(c.description),
+      careerWarning: careerWarning(c),
     })),
   };
 }

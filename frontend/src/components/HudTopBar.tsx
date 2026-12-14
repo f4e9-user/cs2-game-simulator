@@ -1,14 +1,9 @@
-import type { Buff, DerivedStats, LeaderboardTeam, Player } from '@/lib/types';
+import { dateLabel, planDays, playerDate } from '../../../shared/calendar';
+import type { Buff, LeaderboardTeam, Player } from '@/lib/types';
 import {
-  DERIVED_ICONS,
-  DERIVED_LABELS,
   STAGE_LABELS,
-  computeDerivedStats,
   feelColorClass,
-  feelLabel,
   formatMoney,
-  scoreBar,
-  tiltLabel,
 } from '@/lib/format';
 
 const BUFF_ICONS: Record<string, string> = {
@@ -53,27 +48,19 @@ function buffDetail(buff: Buff): { effect: string; scope: string } {
 interface Props {
   player: Player;
   leaderboard: LeaderboardTeam[];
+  endDate?: { year: number; week: number };
 }
 
-const DERIVED_ORDER: (keyof DerivedStats)[] = ['aim', 'gameSense', 'stability', 'stamina'];
-
-function derivedBarClass(score: number): string {
-  if (score >= 65) return 'hud-stat-bar-fill high';
-  if (score >= 35) return 'hud-stat-bar-fill mid';
-  return 'hud-stat-bar-fill low';
-}
-
-export function HudTopBar({ player, leaderboard }: Props) {
+export function HudTopBar({ player, leaderboard, endDate }: Props) {
   const sorted = [...leaderboard].sort((a, b) => b.points - a.points);
   const rank = sorted.findIndex((t) => t.isPlayer) + 1;
   const playerPts = sorted.find((t) => t.isPlayer)?.points ?? 0;
   const salaryHint = player.salaryTracker && player.team
-    ? `战队收入：+${player.team.monthlySalary}K/月；距上次发薪 ${player.round - player.salaryTracker.lastPayRound} 回合，周期 ${player.salaryTracker.payCycle} 回合/次`
+    ? `战队收入：+${formatMoney(player.team.monthlySalary)}/月；距上次发薪 ${player.round - player.salaryTracker.lastPayRound} 回合，周期 ${player.salaryTracker.payCycle} 回合/次`
     : player.team
-      ? `战队收入：+${player.team.monthlySalary}K/月`
+      ? `战队收入：+${formatMoney(player.team.monthlySalary)}/月`
       : undefined;
 
-  const derived = computeDerivedStats(player.stats);
   const vol = player.volatile ?? { feel: 0, tilt: 0, fatigue: 0 };
 
   const stressClass =
@@ -85,7 +72,8 @@ export function HudTopBar({ player, leaderboard }: Props) {
       <div className="hud-top-id">
         <span className="hud-player-name">{player.name}</span>
         <span className="hud-time">
-          Y{player.year} W{player.week}
+          {endDate ? dateLabel(endDate.year, endDate.week, endDate.year === player.year && endDate.week === player.week ? player.day : planDays(endDate.year, endDate.week)) : playerDate(player)}
+          {player.development && ` · ${endDate ? player.development.careerStart + endDate.year - 1 : player.age} 岁`}
         </span>
       </div>
       <span className="hud-stage-tag">{STAGE_LABELS[player.stage]}</span>
@@ -93,37 +81,14 @@ export function HudTopBar({ player, leaderboard }: Props) {
       {/* 战队信息 */}
       {player.team ? (
         <span className="hud-stage-tag" style={{ background: 'var(--bg-3)', color: 'var(--up)' }} title={salaryHint}>
-          [{player.team.tag}] +{player.team.monthlySalary}K/月
+          [{player.team.tag}] +{formatMoney(player.team.monthlySalary)}/月
         </span>
       ) : (
-        <span className="hud-stage-tag" style={{ background: 'var(--bg-3)', color: 'var(--fg-2)' }}>
-          自由人
+        <span className="hud-stage-tag" title={player.amateur?.name}
+          style={{ background: 'var(--bg-3)', color: 'var(--fg-2)', maxWidth: 'min(28vw, 165px)', overflow: 'hidden', textOverflow: 'ellipsis', textTransform: 'none' }}>
+          {player.amateur ? '业余 · ' + player.amateur.name : '自由人'}
         </span>
       )}
-
-      {/* 派生属性（主要展示区）*/}
-      <div className="hud-stats-row">
-        {DERIVED_ORDER.map((k) => {
-          const score = derived[k];
-          return (
-            <div key={k} className="hud-derived-stat">
-              <div className="hud-derived-label">
-                <span className="hud-derived-icon">{DERIVED_ICONS[k]}</span>
-                <span className="hud-derived-name">{DERIVED_LABELS[k]}</span>
-              </div>
-              <div className="hud-derived-row">
-                <span className="hud-derived-val">{score}</span>
-                <div className="hud-derived-bar">
-                  <div
-                    className={derivedBarClass(score)}
-                    style={{ width: `${score}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
 
       {/* 状态系统 */}
       <div className="hud-gauges">
@@ -170,9 +135,9 @@ export function HudTopBar({ player, leaderboard }: Props) {
           );
         })()}
 
-        {/* 名气 */}
+        {/* 声望 */}
         <div className="hud-gauge fame">
-          <span className="hud-gauge-label">名气</span>
+          <span className="hud-gauge-label">声望</span>
           <span className="hud-gauge-val">{player.fame}</span>
         </div>
 

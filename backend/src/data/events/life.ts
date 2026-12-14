@@ -195,21 +195,23 @@ export const LIFE_EVENTS: EventDef[] = [
     type: 'life',
     title: '手腕隐隐作痛',
     narrative:
-      '连续训练三周后，你的手腕开始疼。你该怎么办？',
+      '最近训练时，你的手腕开始隐隐作痛。你该怎么办？',
     stages: ['rookie', 'youth', 'second', 'pro'],
     difficulty: 2,
     choices: [
       {
         id: 'see-doctor',
         label: '看医生、下一周休息',
-        description: '短期损失，长期收益。',
+        description: '就诊花费 10K。遵医嘱时，下周将暂停训练并休养。',
         check: {
           primary: 'intelligence',
           dc: 8,
           traitBonuses: { steady: 2 },
         },
         success: {
-          narrative: '医生让你下周停训。休养后你感觉连点击鼠标都轻松了。',
+          narrative: '你听从医生的建议，取消了下周的训练安排，给手腕留出一周恢复时间。',
+          // The current week counts toward injury rest as soon as it is settled.
+          progression: { injuryRestRounds: 2 },
           stateDelta: {
             feel: 1.1,
           },
@@ -218,7 +220,8 @@ export const LIFE_EVENTS: EventDef[] = [
           },
         },
         failure: {
-          narrative: '你听医生嘱咐但忍不住还是偷偷练了，效果打折。',
+          narrative: '你看完医生，却没忍住又偷偷训练，没能按计划休息。',
+          resourceDelta: { money: -10 },
           stateDelta: {
             feel: -0.5,
           },
@@ -227,7 +230,7 @@ export const LIFE_EVENTS: EventDef[] = [
       {
         id: 'push-through',
         label: '忍一忍，再硬练两周',
-        description: '赌年轻。',
+        description: '可能加重伤势，停训四周并花费 20K。',
         check: {
           primary: 'mentality',
           secondary: 'agility',
@@ -243,6 +246,7 @@ export const LIFE_EVENTS: EventDef[] = [
         },
         failure: {
           narrative: '你的手腕彻底撑不住，需要停训一个月。',
+          progression: { injuryRestRounds: 4 },
           stateDelta: {
             feel: -2.8,
             tilt: 1,
@@ -258,7 +262,7 @@ export const LIFE_EVENTS: EventDef[] = [
       {
         id: 'buy-gear',
         label: '买人体工学外设 + 康复师',
-        description: '花钱消灾。',
+        description: '花费 30K，康复效果取决于执行情况。',
         check: {
           primary: 'money',
           dc: 10,

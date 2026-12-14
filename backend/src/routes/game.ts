@@ -1,4 +1,22 @@
+import { advanceWithinPlan } from '../engine/dailyCalendar.js';
+import { calendarYear, planDays } from '../../../shared/calendar.js';
+import { browseTournaments, flushReports, readReport } from '../engine/tournamentReport.js';
+import { cupDay, moveToMatch } from '../engine/matchDays.js';
+import { playerTerms, publicClub, weeklyHeadlines } from '../engine/clubPublic.js';
+import { applyManagement } from '../engine/management.js';
+import { applyLife } from '../engine/careerLife.js';
+import { applyEconomyCommand, recordCash } from '../engine/economy.js';
+import { applyInvestmentCommand } from '../engine/investment.js';
+import { economyOf, type EconomyCommand } from '../../../shared/economy.js';
+import type { InvestmentCommand } from '../../../shared/investment.js';
 import { Hono } from 'hono';
+import { resolveLifeStory } from '../../../shared/lifeStory.js';
+import type { DevelopmentCommand } from '../../../shared/development.js';
+import { rollTalent } from '../engine/talent.js';
+import { startDevelopment, applyDevelopmentCommand } from '../engine/development.js';
+import { generateEpilogue } from '../ai/epilogue.js';
+import type { WeeklySessionView } from '../../../shared/types.js';
+import { canWithdrawTournament, withdrawalPenalties } from '../../../shared/tournamentWithdrawal.js';
 import { BACKGROUNDS, getBackground } from '../data/backgrounds.js';
 import { TRAITS, getTrait } from '../data/traits.js';
 import {
@@ -36,17 +54,30 @@ import {
 } from '../engine/gameEngine.js';
 import { checkTournamentPromotion } from '../engine/stages.js';
 import { checkEnding } from '../engine/ending.js';
+import { offerGoalPreview } from '../engine/seasonGoal.js';
 import { buildSessionPayload } from '../engine/insights/index.js';
 import { applyMoneyTransaction } from '../engine/money.js';
+import { finishDeferredDeparture } from '../engine/amateurRoster.js';
+import { applyAmateurCommand, chargeAmateurEntry, refundAmateurEntry } from '../engine/amateur.js';
 import { advanceWeek } from '../engine/calendar.js';
 import { nowIso } from '../engine/utils.js';
-import { canSignUpForTournament, playerTeamMeetsRequirement, resolveTournamentSignupWeek, tournamentDirectEntryBypassApplies, tournamentRequiresQualificationSlot } from '../engine/tournamentEligibility.js';
-import { tournamentQualificationStageWaiverApplies } from '../engine/tournamentEligibility.js';
-import { activateClubRuntime, assignPendingMatchOpponent, deriveRosterNeed, previewClubRuntime, resolveClubDisplayInfo } from '../engine/worldClubs.js';
+import {
+  amateurEntryBlock, canUseTeamTicket,
+  canSignUpForTournament,
+  firstMatchFitsCareer,
+  playerTeamMeetsRequirement,
+  tournamentDirectEntryBypassApplies,
+  tournamentQualificationStageWaiverApplies,
+  tournamentRequiresQualificationSlot,
+  tournamentOpportunityStatus,
+  tournamentSignupDate,
+} from '../engine/tournamentEligibility.js';
+import { activateClubRuntime, assignPendingMatchOpponent, clubForSeason, deriveRosterNeed, previewClubRuntime, resolveClubDisplayInfo } from '../engine/worldClubs.js';
+import { buildWorldOverview, historicalClubName } from '../engine/worldNews.js';
 import { createTournamentContext } from '../engine/tournamentContext.js';
-import { createTournamentInstance, drawTournamentInstance, lockTournamentInstance } from '../engine/tournamentInstance.js';
+import { archiveInterruptedEntry, createTournamentInstance, drawTournamentInstance, lockTournamentInstance } from '../engine/tournamentInstance.js';
 import { buildRoleDebug, buildTeamIdentityDebug } from '../engine/debugPayload.js';
-import { finalizeGameSessionCareerSnapshot } from '../engine/careerSnapshot.js';
+import { finalizeGameSessionCareerSnapshot, finalizePlayerCareerSnapshot } from '../engine/careerSnapshot.js';
 import { CLUBS, clubsForStage, getClub } from '../data/clubs.js';
 import { buildLeaderboard } from '../data/leaderboard.js';
 import { getClubProfile } from '../data/clubProfiles.js';
@@ -70,14 +101,18 @@ import {
 } from '../engine/qualification.js';
 import { RULES_META } from '../engine/constants.js';
 import { makeStorage } from '../storage/index.js';
+import type { ActionFrame } from '../storage/d1.js';
 import { toPublicEvent } from '../engine/events.js';
+import { startTeamOnboardingSequence, type TeamOnboardingKind } from '../engine/roundPresentation.js';
 import { makeAiService } from '../ai/service.js';
+import { directorOptions, directorWindow } from '../engine/worldDirector.js';
 import type { SocialFeedPost } from '../ai/prompts.js';
 import {
   aiEventCacheKey,
   aiEventsFromCache,
-  emptyAiEventCache,
+  directorKey,
   legacyAiEventCacheKey,
+  loadProposal,
   markAiEventActive,
   mergeGeneratedAiEvents,
   parseAiEventCache,
@@ -87,13 +122,11 @@ import {
 } from '../ai/eventCache.js';
 import type { ClubApplicationSummary, ClubRuntimeState, ClubStoryline, ClubTier, Env, EventDef, GameSession, HomeAssetActionId, HomeFacilityId, HousingTierId, MatchStats, Player, PlayerTeam, Stats } from '../types.js';
 
+import { CLUB_TIER_LABELS as tierLabels } from '../../../shared/clubNames.js';
+
 const AI_EVENT_CACHE_TTL_SECONDS = 43200;
-const TEAM_ONBOARDING_EVENTS = {
-  first: 'chain-team-joined',
-  promotion: 'chain-team-promotion-onboarding',
-  transfer: 'chain-team-transfer-onboarding',
-} as const;
-type TeamOnboardingKind = keyof typeof TEAM_ONBOARDING_EVENTS;
+// Coalesce rapid choices (including individual maps) within this Worker.
+const generatingEvents = new Set<string>();
 const CLUB_TIER_ORDER: Record<ClubTier, number> = {
   youth: 0,
   'semi-pro': 1,
@@ -124,23 +157,56 @@ const TEAM_LIFECYCLE_TAGS = [
   'team-meeting-ready',
 ] as const;
 
-async function saveFinalizedSession(storage: ReturnType<typeof makeStorage>, session: GameSession): Promise<void> {
-  await storage.sessions.save(finalizeGameSessionCareerSnapshot(session));
+async function saveFinalizedSession(storage: ReturnType<typeof makeStorage>, session: GameSession): Promise<GameSession> {
+  const saved = await flushReports(storage.cache, finalizeGameSessionCareerSnapshot(session));
+  await storage.sessions.save(saved);
+  return saved;
+}
+
+// Project only the HTTP response. The engine still needs every news id for
+// deduplication and the full history for progression and career summaries.
+function playResponse<T extends Record<string, unknown>>(
+  session: GameSession,
+  view: string | undefined,
+  fields: T,
+  scope: 'week' | 'action' = 'week',
+) {
+  if (view !== 'weekly' || session.status === 'ended') return buildSessionPayload(session, fields);
+  // Routine actions are followed by a separate current-week refresh.
+  if (scope === 'action') return fields;
+  // A weekly refresh only needs the short feed. Avoid copying the full news
+  // archive and roster of every club before discarding both.
+  const payload = buildSessionPayload(session, { worldClubs: undefined, weeklyNews: undefined });
+  const snapshot: WeeklySessionView = {
+    player: payload.player,
+    phase: getSessionPhase(session),
+    currentEvent: payload.currentEvent,
+    queuedEvents: payload.queuedEvents,
+    roundPlan: payload.roundPlan,
+    activeEventSequence: payload.activeEventSequence ?? null,
+    status: payload.status,
+    ending: payload.ending,
+    careerInsight: payload.careerInsight,
+    leaderboard: payload.leaderboard,
+    activeTournamentInstance: payload.activeTournamentInstance ?? null,
+    tournamentHistory: payload.tournamentHistory,
+    weeklyNews: weeklyHeadlines(session),
+    weeklyNewsTotal: session.weeklyNews?.length ?? 0,
+  };
+  return { ...snapshot, ...fields, player: payload.player };
 }
 
 async function endCareerSession(storage: ReturnType<typeof makeStorage>, session: GameSession): Promise<GameSession> {
   if (session.status === 'ended') return session;
 
-  const finalized = finalizeGameSessionCareerSnapshot(session);
+  const finalized = archiveInterruptedEntry(finalizeGameSessionCareerSnapshot(session));
   const endedSession: GameSession = {
     ...finalized,
     player: {
       ...finalized.player,
       stage: 'retired',
-      pendingMatch: null,
       pendingApplication: null,
       pendingOffer: null,
-      tournamentContext: undefined,
       currentWeekRoutineActions: [],
       forceNextEvent: null,
       forceMatchResult: null,
@@ -148,7 +214,6 @@ async function endCareerSession(storage: ReturnType<typeof makeStorage>, session
     phase: 'action',
     currentEvent: null,
     queuedEvents: [],
-    weeklyNews: [],
     activeEventSequence: undefined,
     status: 'ended',
     ending: checkEnding(finalized.player, true, 'voluntary_retirement'),
@@ -171,33 +236,6 @@ function deriveTeamOnboardingKind(previousPlayer: Player, nextPlayer: Player): T
     return 'promotion';
   }
   return 'transfer';
-}
-
-function startTeamOnboardingSequence(session: GameSession, kind: TeamOnboardingKind): GameSession {
-  const eventId = TEAM_ONBOARDING_EVENTS[kind];
-  const event = getEventById(eventId);
-  if (!event) return session;
-  return {
-    ...session,
-    phase: 'event',
-    currentEvent: toPublicEvent(event, session.player.rivals, session.player.roster ?? []),
-    activeEventSequence: {
-      id: `team-onboarding-${session.player.round}`,
-      type: 'team-onboarding',
-      currentIndex: 0,
-      startedRound: session.player.round,
-      mustCompleteInCurrentRound: true,
-      status: 'active',
-      context: { onboardingKind: kind },
-      steps: [
-        {
-          id: 'team-joined',
-          eventId,
-          completeSequenceAfter: true,
-        },
-      ],
-    },
-  };
 }
 
 async function loadAiEventCache(
@@ -271,16 +309,17 @@ function runtimeHint(runtime: ClubRuntimeState, needs: string[]): string {
 }
 
 function buildClubApplicationSummaries(session: GameSession): ClubApplicationSummary[] {
-  return CLUBS.map((club) => {
+  return CLUBS.filter(c => !c.isRival).map((definition) => {
+    const club = clubForSeason(definition, session);
     const runtime = previewClubRuntime(session, club.id);
     const need = deriveRosterNeed(runtime);
-    const profile = getClubProfile(club.id, club.tier);
+    const profile = getClubProfile(runtime.business?.orgId ?? club.id, club.tier);
     const needs = [
       ...need.neededRoles.map((role) => `${role} 位`),
       ...need.neededIdentities.map((identity) => `${identity} 身份`),
     ];
     return {
-      ...club,
+      ...publicClub(club),
       runtimeSummary: {
         rosterStyle: profile.rosterStyle,
         currentForm: runtime.currentForm,
@@ -296,7 +335,10 @@ function buildClubApplicationSummaries(session: GameSession): ClubApplicationSum
 }
 
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{
+  Bindings: Env;
+  Variables: { authorizedSession?: GameSession; actionFrame?: ActionFrame };
+}>();
 
 // 校验请求头携带的 apiToken 是否与 session 匹配
 function validateApiToken(authHeader: string | undefined, sessionToken: string): boolean {
@@ -313,7 +355,7 @@ function getExecutionCtx(c: unknown): ExecutionContext | undefined {
   }
 }
 
-function getSessionPhase(session: GameSession): 'action' | 'event' {
+function getSessionPhase(session: Pick<GameSession, 'phase' | 'currentEvent'>): 'action' | 'event' {
   return session.phase ?? (session.currentEvent ? 'event' : 'action');
 }
 
@@ -339,11 +381,19 @@ app.use('/game/:sessionId/*', async (c, next) => {
 
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  let session = await storage.sessions.load(id);
-  if (!session) return c.json({ error: 'session not found' }, 404);
+  // Reuse precisely the snapshot authenticated for this request. Never retain
+  // a mutable player or token in a process-wide session cache.
+  const routine = path.endsWith('/action') || path.endsWith('/replay-last-week-actions');
+  const read = routine && c.req.query('view') === 'weekly'
+    ? await storage.sessions.loadForAction(id)
+    : await storage.sessions.load(id);
+  if (!read) return c.json({ error: 'session not found' }, 404);
+  const session = 'head' in read ? read.head : read;
   if (!validateApiToken(c.req.header('authorization'), session.apiToken)) {
     return c.json({ error: '无效的 API Token' }, 401);
   }
+  if ('head' in read) c.set('actionFrame', read);
+  else c.set('authorizedSession', read);
   return next();
 });
 
@@ -359,8 +409,19 @@ app.get('/health', (c) => {
 app.get('/traits', (c) => c.json({ traits: TRAITS }));
 app.get('/backgrounds', (c) => c.json({ backgrounds: BACKGROUNDS }));
 
-app.post('/game/roll-traits', (c) => {
-  return c.json({ traits: rollRandomTraits(3) });
+app.post('/game/roll-traits', async (c) => {
+  try {
+    const text = await c.req.text();
+    const body = text ? JSON.parse(text) : {};
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('特质请求格式无效');
+    // An empty request is the original, pre-childhood roll. Match the
+    // preview's public seed fallback even when a client omits the roll.
+    const story = body.lifeStory === undefined ? undefined : resolveLifeStory(body.lifeStory, 0);
+    return c.json({ traits: rollRandomTraits(3, story) });
+  } catch (err) {
+    const error = err instanceof Error && !(err instanceof SyntaxError) ? err.message : '特质请求格式无效';
+    return c.json({ error }, 400);
+  }
 });
 
 app.post('/game/start', async (c) => {
@@ -392,15 +453,22 @@ app.post('/game/start', async (c) => {
   }
 
   try {
+    const story = body.lifeStory === undefined ? undefined : resolveLifeStory(body.lifeStory, 0);
     const player = initPlayer({
       name: typeof name === 'string' ? name : '',
       traitIds,
+      story,
       backgroundId,
       originRegion: typeof originRegion === 'string' ? originRegion : undefined,
       stats: normalizedStats,
     });
     const seed = Math.floor(Math.random() * 0x7fffffff);
-    const session = createSession(player, seed);
+    // Legacy clients omit lifeStory. New openings roll hidden ability separately
+    // from both the public story seed and the publicly visible session id.
+    const talent = story && rollTalent(story.mode, Math.random);
+    const session = createSession(story && talent ? startDevelopment(player, story, talent) : player, seed);
+    if (talent) session.talent = talent;
+    session.player.economy = economyOf(session.player);
 
     const storage = makeStorage(c.env);
     await saveFinalizedSession(storage, session);
@@ -417,8 +485,44 @@ app.post('/game/start', async (c) => {
 app.get('/game/:sessionId', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  let session = await storage.sessions.load(id);
+  const session = await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
+  const view = c.req.query('view');
+  if (view === 'world' || view === 'media' || view === 'events' || view === 'event') {
+    if (!validateApiToken(c.req.header('authorization'), session.apiToken)) {
+      return c.json({ error: '无效的 API Token' }, 401);
+    }
+    // This feed can be read immediately, even while the model writes its
+    // separate personalised replies. Never send scheduled stories or prompts.
+    if (view === 'events') return c.json(browseTournaments(session));
+    if (view === 'event') {
+      const sheet = await readReport(storage.cache, session, c.req.query('tournamentId') ?? '');
+      return sheet ? c.json(sheet) : c.json({ error: '这届比赛暂无详细战报' },404);
+    }
+    if (view === 'media') return c.json({ posts: session.worldClubs?.media?.posts ?? [] });
+    return c.json(buildWorldOverview(session));
+  }
+  const pendingOffer = session.player.pendingOffer;
+  if (pendingOffer) {
+    pendingOffer.tier = session.worldClubs?.runtimeByClubId[pendingOffer.clubId]?.tier ?? pendingOffer.tier;
+    pendingOffer.seasonGoalPreview = offerGoalPreview(pendingOffer.clubId, session);
+  }
+  // A save paused at a skin event may predate the opt-out choice.
+  if (session.currentEvent?.id.startsWith('skin-')) {
+    const event = getEventById(session.currentEvent.id);
+    if (event?.choices.some((choice) => choice.check.automatic)) {
+      session.currentEvent.choices = toPublicEvent(event).choices;
+    }
+  }
+  if (c.req.query('view') === 'play' && session.status !== 'ended') {
+    return c.json(playResponse(session, 'weekly', {
+      id: session.id,
+      apiToken: session.apiToken,
+      history: session.history.slice(-1),
+      promotion: checkTournamentPromotion(session.player),
+    }));
+  }
+  if (c.req.query('view') === 'weekly') return c.json(playResponse(session, 'weekly', {}));
   return c.json(buildSessionPayload(session, {
     phase: getSessionPhase(session),
     debugTeamIdentity: buildTeamIdentityDebug(session.player),
@@ -451,7 +555,7 @@ app.post('/game/:sessionId/choice', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  let session = await storage.sessions.load(id);
+  let session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (!validateApiToken(c.req.header('authorization'), session.apiToken)) {
     return c.json({ error: '无效的 API Token' }, 401);
@@ -501,6 +605,11 @@ app.post('/game/:sessionId/choice', async (c) => {
       }
       aiEventCache = releaseActiveAiEvent(aiEventCache, session.player);
       aiEvents = aiEventsFromCache(aiEventCache);
+      const window = directorWindow(session.player.round + 1);
+      if (ai.generateWorldTurn && session.player.round >= window &&
+          (session.player.director?.decisions[0]?.round ?? 0) < window) {
+        aiEventCache.director = await loadProposal(c.env.KV, id, window);
+      }
     } catch (err) {
       console.warn('[AI events] cache load failed in /choice:', err);
     }
@@ -524,7 +633,7 @@ app.post('/game/:sessionId/choice', async (c) => {
     if (INTERVIEW_EVENT_IDS.has(result.eventId) && result.success) {
       const app = preChoicePendingApplication;
       if (app) {
-        updated.player.pendingOffer = generateTeamOffer(app.clubId);
+        updated.player.pendingOffer = generateTeamOffer(app.clubId, updated);
         updated.player.pendingApplication = null;
       }
     }
@@ -535,17 +644,6 @@ app.post('/game/:sessionId/choice', async (c) => {
       }
       updated.player.pendingApplication = null;
     }
-    // 合同到期选择不续 → 清空 team
-    if (result.eventId === 'chain-contract-renewal' && result.choiceId === 'leave-team') {
-      updated.player = clearTeamQualifications(updated.player, result.qualificationChanges);
-      updated.player.team = null;
-      updated.player.consecutiveLosses = 0;
-    }
-    // 续约/谈判成功 → 累加续约次数
-    if (result.eventId === 'chain-contract-renewal' && result.success &&
-        (result.choiceId === 'renew-stay' || result.choiceId === 'negotiate-raise')) {
-      updated.player.contractRenewals = (updated.player.contractRenewals ?? 0) + 1;
-    }
     // 被踢出战队 → 清空 team
     if (result.eventId === 'chain-team-fired') {
       const fired = result.choiceId === 'accept-gracefully' || !result.success;
@@ -555,29 +653,6 @@ app.post('/game/:sessionId/choice', async (c) => {
         updated.player.consecutiveLosses = 0;
       }
     }
-    // 对手挖角接受 → 生成更高档 rival club 的入队邀请
-    if (result.eventId === 'chain-rival-poach' && result.success && result.choiceId === 'hear-offer') {
-      const tierOrder: ClubTier[] = ['youth', 'semi-pro', 'pro', 'top'];
-      const currentTierIdx = updated.player.team
-        ? tierOrder.indexOf(updated.player.team.tier)
-        : -1;
-      const rivalClub = CLUBS.find(
-        (c) => c.isRival && tierOrder.indexOf(c.tier) > currentTierIdx,
-      );
-      if (rivalClub) {
-        const offer = generateTeamOffer(rivalClub.id);
-        const rival = typeof rivalClub.rivalIndex === 'number'
-          ? updated.player.rivals[rivalClub.rivalIndex]
-          : undefined;
-        if (rival) {
-          offer.clubName = rival.name;
-          offer.tag = rival.tag;
-          offer.region = rival.region;
-        }
-        updated.player.pendingOffer = offer;
-      }
-    }
-
     const lastIdxAfter = updated.history.length - 1;
     if (lastIdxAfter >= 0) {
       updated.history[lastIdxAfter] = {
@@ -586,9 +661,11 @@ app.post('/game/:sessionId/choice', async (c) => {
       };
     }
 
+    // D1 indexes one result per played week. An intermediate choice still has
+    // the previous completed round number. All decisions live in session.history.
     await storage.sessions.appendRound(
       updated.id,
-      result.round,
+      result.playedRound ?? result.round,
       result.eventId,
       result.eventType,
       result.choiceId,
@@ -597,11 +674,10 @@ app.post('/game/:sessionId/choice', async (c) => {
       result.createdAt,
     );
 
-    await saveFinalizedSession(storage, updated);
+    const saved = await saveFinalizedSession(storage, updated);
 
-    let nextAiEventCache: AiEventCacheEnvelope | undefined;
     if (aiEventCache) {
-      nextAiEventCache = releaseActiveAiEvent(aiEventCache, updated.player);
+      const nextAiEventCache = releaseActiveAiEvent(aiEventCache, updated.player);
       try {
         await saveAiEventCache(c.env.KV, id, nextAiEventCache);
       } catch (err) {
@@ -609,55 +685,43 @@ app.post('/game/:sessionId/choice', async (c) => {
       }
     }
 
-    if (ai.active && updated.status === 'active') {
-      const refreshAiEvents = async () => {
-        // Re-read the latest cache from KV instead of using the stale closure value.
-        // This prevents the background refresh from overwriting concurrent writes
-        // made by other requests (e.g. /action, /end-action-phase, or a second /choice).
-        const baseCache: AiEventCacheEnvelope = await loadAiEventCache(c.env.KV, id, updated).catch((err) => {
-          console.warn('[AI events] background reload failed, falling back to closure cache:', err);
-          return nextAiEventCache ?? aiEventCache ?? emptyAiEventCache();
-        });
-        const preservePendingAiEvent = async () => saveAiEventCache(c.env.KV, id, baseCache);
-        const writeMergedAiEvents = async (generated: EventDef[]) => {
-          // Re-read again right before writing to minimize the race window.
-          const freshCache = await loadAiEventCache(c.env.KV, id, updated).catch(() => baseCache);
-          await saveAiEventCache(
-            c.env.KV,
-            id,
-            mergeGeneratedAiEvents(freshCache, generated, updated.player, updated.history),
-          );
-        };
-
+    // A model is slower than a player clicking through a series. Refresh on
+    // completed weeks only. Never restore an old KV snapshot after a timeout.
+    const ctx = getExecutionCtx(c);
+    const round = updated.player.round;
+    if (ai.active && ctx && updated.status === 'active' && round > session.player.round
+        && round % 4 === 1 && !generatingEvents.has(id)) {
+      generatingEvents.add(id);
+      const refresh = async () => {
         try {
-          const generated = await ai.generateEvents(
-            updated.player,
-            updated.history,
-            buildWorldStorylineContext(updated),
-          );
-          if (generated && generated.length > 0) {
-            await writeMergedAiEvents(generated);
-          } else {
-            await preservePendingAiEvent();
+          const news = weeklyHeadlines(updated).slice(-2).map(story => story.title);
+          const stories = [...news, ...buildWorldStorylineContext(updated)];
+          const history = updated.history.slice(-24);
+          const turn = ai.generateWorldTurn
+            ? await ai.generateWorldTurn(playerTerms(updated.player), history, stories, directorOptions(updated))
+            : { events: await ai.generateEvents(playerTerms(updated.player), history, stories) };
+          // Each window has a distinct key. A slow model never rewrites the
+          // session, an earlier choice, or a newer window's suggestion.
+          if (turn.proposal) {
+            await c.env.KV.put(directorKey(id, round), JSON.stringify(turn.proposal), { expirationTtl: AI_EVENT_CACHE_TTL_SECONDS });
           }
+          const generated = turn.events;
+          if (!generated?.length) return;
+          const now = await storage.sessions.load(id);
+          if (!now || now.status !== 'active' || now.player.round - round >= 4 ||
+              now.player.team?.clubId !== updated.player.team?.clubId || now.player.stage !== updated.player.stage) return;
+          const cache = await loadAiEventCache(c.env.KV, id, now);
+          await saveAiEventCache(c.env.KV, id, mergeGeneratedAiEvents(cache, generated, now.player, now.history));
         } catch (err) {
           console.warn('[AI events] refresh failed:', err);
-          try {
-            await preservePendingAiEvent();
-          } catch (preserveErr) {
-            console.warn('[AI events] preserve pending event failed:', preserveErr);
-          }
+        } finally {
+          generatingEvents.delete(id);
         }
       };
-
-      if (c.executionCtx) {
-        c.executionCtx.waitUntil(refreshAiEvents());
-      } else {
-        await refreshAiEvents();
-      }
+      ctx.waitUntil(refresh());
     }
 
-    return c.json(buildSessionPayload(updated, {
+    return c.json(playResponse(saved, c.req.query('view'), {
       result,
       phase: updated.phase,
       activeEventSequence: updated.activeEventSequence,
@@ -671,7 +735,22 @@ app.post('/game/:sessionId/choice', async (c) => {
 
 app.get('/game/meta/rules', (c) => c.json(RULES_META));
 
-// Tournaments whose signup window is open this week for the player's stage.
+app.post('/game/:sessionId/amateur', async (c) => {
+  const session = c.get('authorizedSession');
+  if (!session) return c.json({ error: 'session not found' }, 404);
+  const body = await c.req.json().catch(() => null);
+  let next: GameSession;
+  try {
+    next = applyAmateurCommand(session, body);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '无法处理组队请求' }, 400);
+  }
+  next.leaderboard = buildLeaderboard(next, session.leaderboard);
+  const saved = await saveFinalizedSession(makeStorage(c.env), next);
+  return c.json(playResponse(saved, 'weekly', {}));
+});
+
+// Tournaments whose signup window is open today for the player's stage.
 app.get('/game/:sessionId/tournaments', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
@@ -688,7 +767,8 @@ app.get('/game/:sessionId/tournaments', async (c) => {
   session.player = refreshQualificationExpiry(session.player);
   const playerPoints =
     session.leaderboard?.find((t) => t.isPlayer)?.points ?? 0;
-  const open = buildYearTournaments(session.player.year ?? 1)
+  const open = buildYearTournaments(session.player.year ?? 1, session.player)
+    .filter(t => (session.player.day ?? 1) >= (t.signupDay ?? 1))
     .filter((tournament) => canSignUpForTournament(
       session.player,
       tournament,
@@ -710,19 +790,22 @@ app.get('/game/:sessionId/tournaments/all', async (c) => {
   const currentWeek = session.player.week ?? 1;
   const snapshots = session.worldClubs?.tournamentSnapshots ?? [];
 
-  const tournaments = buildYearTournaments(currentYear).map((tournament) => {
-    const snapshot = snapshots.find((item) =>
+  const tournaments = buildYearTournaments(currentYear, session.player).map((tournament) => {
+    const played = session.tournamentHistory?.find(item => item.tournamentId === tournament.id && item.championClubId);
+    const snapshot = played ?? snapshots.find((item) =>
       item.tournamentId === tournament.id &&
       item.resultYear === currentYear &&
-      item.resultWeek < currentWeek,
+      (item.resultWeek < currentWeek || (item.resultWeek === currentWeek && (session.player.day ?? 1) >= 7)),
     );
     return {
       ...tournament,
       isEnded: Boolean(snapshot),
       resultYear: snapshot?.resultYear ?? null,
       resultWeek: snapshot?.resultWeek ?? null,
-      championName: snapshot ? displayClubName(session, snapshot.championClubId) : null,
-      runnerUpName: snapshot ? displayClubName(session, snapshot.runnerUpClubId) : null,
+      championName: snapshot?.championClubId ? (snapshot.championClubId === played?.playerTeamClubId ?
+        played?.playerTeamName ?? session.player.name : displayClubName(session, snapshot.championClubId)) : null,
+      runnerUpName: snapshot?.runnerUpClubId ? (snapshot.runnerUpClubId === played?.playerTeamClubId ?
+        played?.playerTeamName ?? session.player.name : displayClubName(session, snapshot.runnerUpClubId)) : null,
     };
   });
 
@@ -744,7 +827,7 @@ app.post('/game/:sessionId/signup', async (c) => {
     return c.json({ error: 'tournamentId 必填' }, 400);
   }
   const storage = makeStorage(c.env);
-  let session = await storage.sessions.load(id);
+  let session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   const activeSession = session;
   if (getSessionPhase(session) !== 'action') {
@@ -753,8 +836,14 @@ app.post('/game/:sessionId/signup', async (c) => {
   activeSession.player = refreshQualificationExpiry(activeSession.player);
   const player = activeSession.player;
 
-  const t = getTournament(tournamentId);
+  if (player.restRounds > 0) return c.json({ error: '请等休养结束再报名。' }, 400);
+  const t = getTournament(tournamentId, player);
+  if (t?.change?.kind === 'cancelled') return c.json({ error: '主办方已取消本届赛事，无法报名' }, 400);
   if (!t) return c.json({ error: '未知赛事' }, 400);
+  const signup = tournamentSignupDate(player, t);
+  if (signup && !firstMatchFitsCareer(signup.year, signup.week, player)) {
+    return c.json({ error: '这项赛事的首战在退役后，无法报名。' }, 400);
+  }
   const playerPoints = activeSession.leaderboard?.find((t) => t.isPlayer)?.points ?? 0;
   const stageWaived = tournamentQualificationStageWaiverApplies(player, t, playerPoints);
   if (!t.stages.includes(player.stage) && !stageWaived) {
@@ -776,12 +865,11 @@ app.post('/game/:sessionId/signup', async (c) => {
     );
   }
   // 战队门槛校验：持有该赛事所需资格门票时可破格参加（只要有战队即可）
+  const block = amateurEntryBlock(player, t);
+  if (block) return c.json({ error: block }, 400);
   const teamReq = t.teamRequirement ?? null;
   const requiresQualificationSlot = tournamentRequiresQualificationSlot(player, t, playerPoints);
-  if (teamReq !== null && !playerTeamMeetsRequirement(player.team, teamReq)) {
-    if (!player.team) {
-      return c.json({ error: `该赛事需要签约战队才能参加` }, 400);
-    }
+  if (player.team && teamReq !== null && !playerTeamMeetsRequirement(player.team, teamReq)) {
     if (!tournamentDirectEntryBypassApplies(player.team, t, playerPoints)) {
       const hasQualTicket = !!t.qualificationTargets?.length &&
         t.qualificationTargets
@@ -794,12 +882,6 @@ app.post('/game/:sessionId/signup', async (c) => {
             return (pool[slot] ?? 0) > 0;
           });
       if (!hasQualTicket) {
-      const tierLabels: Record<ClubTier, string> = {
-        youth: '青训',
-        'semi-pro': '二线',
-        pro: '职业',
-        top: '豪门',
-      };
       return c.json(
         { error: `该赛事需要 ${tierLabels[teamReq]} 及以上战队（当前 ${tierLabels[player.team.tier]}），或持有资格门票破格参加` },
         400,
@@ -810,19 +892,14 @@ app.post('/game/:sessionId/signup', async (c) => {
   if (player.pendingMatch) {
     return c.json({ error: '已经报名了一项赛事，先打完再说' }, 400);
   }
-  const currentYear = player.year ?? 1;
-  const currentWeek = player.week ?? 1;
-  const targetSignupWeek = resolveTournamentSignupWeek(player, t, playerPoints, currentWeek);
-  if (targetSignupWeek === null) {
+  if (!signup) {
     return c.json({ error: '该赛事不在未来 12 周预报名窗口内' }, 400);
   }
-  if (!canSignUpForTournament(player, t, playerPoints, targetSignupWeek)) {
-    return c.json({ error: '当前资格不足，不能报名该赛事' }, 400);
+  if (!canSignUpForTournament(player, t, playerPoints, signup.week)) {
+    const status = tournamentOpportunityStatus(player, t, playerPoints, signup.week);
+    return c.json({ error: player.management?.rotation ? status : '当前资格不足，不能报名该赛事' }, 400);
   }
-  const tournamentYearMatch = /^y(\d+)-/.exec(t.id);
-  const tournamentYear = tournamentYearMatch ? Number(tournamentYearMatch[1]) : currentYear;
-  let resolveYear = tournamentYear;
-  let resolveWeek = targetSignupWeek;
+  let { year: resolveYear, week: resolveWeek } = signup;
   ({ year: resolveYear, week: resolveWeek } = advanceWeek(resolveYear, resolveWeek));
   ({ year: resolveYear, week: resolveWeek } = advanceWeek(resolveYear, resolveWeek));
   let usedQualificationSlot: string | undefined;
@@ -835,7 +912,7 @@ app.post('/game/:sessionId/signup', async (c) => {
       .some((slot) => {
         if (qualificationSlotOwner(slot) !== 'team') return false;
         return ((player.teamQualificationSlots ?? {})[slot] ?? 0) > 0;
-      }) && player.team?.teamStatus !== 'starter';
+      }) && !canUseTeamTicket(player);
     if (hasBlockedTeamTicket) {
       return c.json({ error: '当前队内定位不是首发，不能使用战队资格门票报名' }, 400);
     }
@@ -877,8 +954,8 @@ app.post('/game/:sessionId/signup', async (c) => {
     }
   }
 
-  const initialStageIndex = tournamentInitialStageIndex(t, session.player.team?.tier ?? null);
   const activeTournamentInstance = drawTournamentInstance(lockTournamentInstance(createTournamentInstance(session, t, { playerEntry: true })));
+  const initialStageIndex = activeTournamentInstance.format === 'gsl' ? 0 : tournamentInitialStageIndex(t, session.player.team?.tier ?? null);
   session.activeTournamentInstance = activeTournamentInstance;
   const pendingMatch = {
     tournamentId: t.id,
@@ -892,6 +969,8 @@ app.post('/game/:sessionId/signup', async (c) => {
     qualificationSlotExpiresAt: usedQualificationSlotExpiresAt,
     resolveYear,
     resolveWeek,
+    resolveDay: activeTournamentInstance.format === 'gsl' ? 2 : cupDay(t.bracket.length, initialStageIndex),
+    currentDay: 1,
     stageIndex: initialStageIndex,
     stageLosses: 0,
     participationRecorded: false,
@@ -900,6 +979,7 @@ app.post('/game/:sessionId/signup', async (c) => {
   const opponentAssigned = assignPendingMatchOpponent(session, pendingMatch);
   session = opponentAssigned.session;
   session.player.pendingMatch = opponentAssigned.pendingMatch;
+  chargeAmateurEntry(session.player);
   session.player.tournamentContext = createTournamentContext(session.player, session.player.pendingMatch, t);
   session.updatedAt = new Date().toISOString();
   await saveFinalizedSession(storage, session);
@@ -907,14 +987,14 @@ app.post('/game/:sessionId/signup', async (c) => {
   return c.json({
     pendingMatch: session.player.pendingMatch,
     activeTournamentInstance: session.activeTournamentInstance,
-    player: session.player,
+    player: playerTerms(session.player),
   });
 });
 
 app.post('/game/:sessionId/withdraw', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   try {
     assertNoActiveEventSequence(session);
@@ -926,6 +1006,9 @@ app.post('/game/:sessionId/withdraw', async (c) => {
   }
   session.player = refreshQualificationExpiry(session.player);
   if (!session.player.pendingMatch) return c.json({ error: '当前没有报名中的赛事' }, 400);
+  if (session.status !== 'active' || !canWithdrawTournament(session.player, session.activeTournamentInstance, session.history)) {
+    return c.json({ error: '只能在首场比赛周之前退赛' }, 400);
+  }
 
   const penalties: string[] = [];
 
@@ -963,19 +1046,14 @@ app.post('/game/:sessionId/withdraw', async (c) => {
     }
   }
 
+  const refund = refundAmateurEntry(session.player);
+  if (refund) penalties.push(refund);
   // 弃赛惩罚
-  session.player.stress = Math.min(100, (session.player.stress ?? 0) + 25);
-  penalties.push('压力 +25');
-
-  session.player.fame = Math.max(0, (session.player.fame ?? 0) - 10);
-  penalties.push('名气 -10');
-
-  // 30K 罚款（3 money points）—— 仅在二线及以上有合约的阶段
-  const stageHasContract = ['second', 'pro'].includes(session.player.stage);
-  if (stageHasContract) {
-    applyMoneyTransaction(session.player, -3);
-    penalties.push('资金 -30K');
-  }
+  const cost = withdrawalPenalties(session.player);
+  session.player.stress = (session.player.stress ?? 0) + cost.stress;
+  session.player.fame = (session.player.fame ?? 0) - cost.fame;
+  if (cost.fine) applyMoneyTransaction(session.player, -cost.fine);
+  penalties.push(...cost.labels);
 
   if (!session.player.tags.includes('forfeit-recent')) {
     session.player.tags = [...session.player.tags, 'forfeit-recent'];
@@ -984,124 +1062,159 @@ app.post('/game/:sessionId/withdraw', async (c) => {
   session.player.pendingMatch = null;
   session.player.tournamentContext = undefined;
   session.activeTournamentInstance = null;
+  const departure = finishDeferredDeparture(session);
+  if (departure) {
+    penalties.push(departure);
+    session.leaderboard = buildLeaderboard(session, session.leaderboard);
+  }
   session.updatedAt = new Date().toISOString();
   await saveFinalizedSession(storage, session);
-  return c.json({ player: session.player, activeTournamentInstance: session.activeTournamentInstance, penalties });
+  return c.json({ player: playerTerms(session.player), activeTournamentInstance: session.activeTournamentInstance, penalties });
 });
 
-// 日常行动端点
-app.post('/game/:sessionId/action', async (c) => {
-  const id = c.req.param('sessionId');
+// The authorization middleware covers all of these write endpoints.
+for (const kind of ['economy', 'investment'] as const) {
+  app.post('/game/:sessionId/' + kind, async (c) => {
+    const storage = makeStorage(c.env);
+    const session = c.get('authorizedSession') ?? await storage.sessions.load(c.req.param('sessionId')!);
+    if (!session) return c.json({ error: 'session not found' }, 404);
+    let next: Player;
+    try {
+      const player = session.player;
+      const command = await c.req.json();
+      player.economy ??= economyOf(player);
+      next = kind === 'investment' ? applyInvestmentCommand(session, command as InvestmentCommand)
+        : applyEconomyCommand(session, command as EconomyCommand);
+      if (kind === 'investment') recordCash(next, 'investment', next.stats.money - player.stats.money);
+    } catch (e) {
+      return c.json({ error: e instanceof Error ? e.message : '本次操作未完成' }, 400);
+    }
+    const saved = await saveFinalizedSession(storage, { ...session, player: next, updatedAt: nowIso() });
+    return c.json({ player: playerTerms(saved.player) });
+  });
+}
+
+app.post('/game/:sessionId/career', async (c) => {
+  const storage = makeStorage(c.env);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(c.req.param('sessionId'));
+  if (!session) return c.json({ error: 'session not found' }, 404);
+  const body = await c.req.json().catch(() => null);
+  if (!body?.command || !['life', 'management'].includes(body.domain)) return c.json({ error: '未知的生涯安排' }, 400);
+  if (body.command.round !== session.player.round) return c.json({ error: '存档已变化，请刷新后再试' }, 409);
+  if (session.status !== 'active' || getSessionPhase(session) !== 'action' || session.currentEvent || session.activeEventSequence)
+    return c.json({ error: '请在行动阶段安排' }, 400);
+  try {
+    const previous = session.player.team?.clubId;
+    session.player = body.domain === 'management' ? applyManagement(session, body.command) : applyLife(session, body.command);
+    if (previous !== session.player.team?.clubId) session.leaderboard = buildLeaderboard(session, session.leaderboard);
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : '本次操作未完成' }, 400);
+  }
+  session.updatedAt = nowIso();
+  const saved = await saveFinalizedSession(storage, session);
+  return c.json(playResponse(saved, 'weekly', {}));
+});
+
+app.post('/game/:sessionId/development', async (c) => {
+  const storage = makeStorage(c.env);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(c.req.param('sessionId'));
+  if (!session) return c.json({ error: 'session not found' }, 404);
+  if (!validateApiToken(c.req.header('authorization'), session.apiToken)) {
+    return c.json({ error: '无效的 API Token' }, 401);
+  }
+  try {
+    const command = await c.req.json<DevelopmentCommand>();
+    session.player.economy ??= economyOf(session.player);
+    const balance = session.player.stats.money;
+    session.player = applyDevelopmentCommand(session, command);
+    if (session.player.stats.money !== balance) recordCash(session.player,'services',session.player.stats.money-balance);
+    session.updatedAt = new Date().toISOString();
+    const saved = await saveFinalizedSession(storage, session);
+    return c.json({ player: playerTerms(saved.player) });
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : '无法调整培养计划' }, 400);
+  }
+});
+
+// Routines never pick or consume an AI event. End-action-phase releases
+// any old entry and reads the latest cache, avoiding redundant KV writes here.
+for (const kind of ['action', 'replay-last-week-actions'] as const) {
+  app.post('/game/:sessionId/' + kind, async (c) => {
+    let actionId: string | undefined;
+    const body = await c.req.json().catch(() => null);
+    if (kind === 'action') {
+      if (typeof body?.actionId !== 'string' || !body.actionId) return c.json({ error: 'actionId 必填' }, 400);
+      actionId = body.actionId;
+    }
+    const expectedRound = body?.round;
+    const storage = makeStorage(c.env);
+    const frame = c.get('actionFrame');
+    const full = c.get('authorizedSession');
+    const session = frame?.head ?? full;
+    if (!session) return c.json({ error: 'session not found' }, 404);
+    if (expectedRound !== undefined && session.player.round !== expectedRound)
+      return c.json({ error: '存档已变化，请刷新后再试' }, 409);
+    try {
+      assertNoActiveEventSequence(session);
+      if (getSessionPhase(session) !== 'action') return c.json({ error: '当前不在行动阶段' }, 400);
+      const result = actionId === undefined ? replayLastWeekRoutineActions(session) : applyAction(session, actionId);
+      const player = result.player;
+      const receipt = 'actionResult' in result ? { actionResult: result.actionResult } : {
+        replayResults: result.actionResults,
+        replayTeamResults: result.teamActionResults,
+        replayStopped: result.stopped ?? null,
+      };
+      const fields = { ...receipt, player: playerTerms(player), phase: 'action' as const, currentEvent: null };
+      const updatedAt = nowIso();
+      if (frame) {
+        if (!await storage.sessions.saveAction(frame, finalizePlayerCareerSnapshot(player), updatedAt)) {
+          return c.json({ error: '存档已变化，请刷新后再试' }, 409);
+        }
+        return c.json(fields);
+      }
+      const updated = { ...full!, player, phase: fields.phase, currentEvent: null, updatedAt };
+      await saveFinalizedSession(storage, updated);
+      return c.json(playResponse(updated, c.req.query('view'), fields, 'action'));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ error: msg }, 400);
+    }
+  });
+}
+
+// A client can advance one day, never supply a destination or reset a plan.
+app.post('/game/:sessionId/day', async (c) => {
+  const session = c.get('authorizedSession');
+  if (!session) return c.json({ error: 'session not found' }, 404);
+  const { player: p } = session;
   const body = await c.req.json().catch(() => ({}));
-  const { actionId } = body ?? {};
-  if (typeof actionId !== 'string' || !actionId) {
-    return c.json({ error: 'actionId 必填' }, 400);
+  const day = p.day ?? 1;
+  if (session.status !== 'active' || getSessionPhase(session) !== 'action' || session.currentEvent ||
+      session.activeEventSequence?.status === 'active' || body?.round !== p.round || body?.day !== day ||
+      day >= planDays(p.year, p.week) || (p.pendingMatch?.resolveYear === p.year && p.pendingMatch.resolveWeek === p.week)) {
+    return c.json({ error: '请先处理今天的事件或比赛，或刷新日程。' }, 409);
   }
-
-  const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
-  if (!session) return c.json({ error: 'session not found' }, 404);
-  try {
-    assertNoActiveEventSequence(session);
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '当前事件流程未结束，不能执行日常行动' }, 400);
-  }
-  if (getSessionPhase(session) !== 'action') {
-    return c.json({ error: '当前不在行动阶段' }, 400);
-  }
-
-  try {
-    let aiEventCache: AiEventCacheEnvelope | undefined;
-    try {
-      aiEventCache = await loadAiEventCache(c.env.KV, id, session);
-      aiEventCache = releaseActiveAiEvent(aiEventCache, session.player);
-    } catch (err) {
-      console.warn('[AI events] cache load failed in /action:', err);
-    }
-
-    const { actionResult, player } = applyAction(session, actionId, undefined, aiEventCache);
-    session.player = player;
-    session.phase = 'action';
-    session.currentEvent = null;
-    session.updatedAt = new Date().toISOString();
-    await saveFinalizedSession(storage, session);
-
-    if (aiEventCache) {
-      try {
-        await saveAiEventCache(c.env.KV, id, aiEventCache);
-      } catch (err) {
-        console.warn('[AI events] action cache update failed:', err);
-      }
-    }
-
-    return c.json(buildSessionPayload(session, {
-      actionResult,
-      player,
-      phase: session.phase,
-      currentEvent: null,
-    }));
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return c.json({ error: msg }, 400);
-  }
+  const updated = advanceWithinPlan(session, day + 1);
+  await saveFinalizedSession(makeStorage(c.env), updated);
+  return c.json(playResponse(updated, 'weekly', {}));
 });
 
-app.post('/game/:sessionId/replay-last-week-actions', async (c) => {
-  const id = c.req.param('sessionId');
+app.post('/game/:sessionId/match-day', async (c) => {
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession');
   if (!session) return c.json({ error: 'session not found' }, 404);
-  try {
-    assertNoActiveEventSequence(session);
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '当前事件流程未结束，不能重复上周行动' }, 400);
-  }
-  if (getSessionPhase(session) !== 'action') {
-    return c.json({ error: '当前不在行动阶段' }, 400);
-  }
-
-  try {
-    let aiEventCache: AiEventCacheEnvelope | undefined;
-    try {
-      aiEventCache = await loadAiEventCache(c.env.KV, id, session);
-      aiEventCache = releaseActiveAiEvent(aiEventCache, session.player);
-    } catch (err) {
-      console.warn('[AI events] cache load failed in /replay-last-week-actions:', err);
-    }
-
-    const replay = replayLastWeekRoutineActions(session, aiEventCache);
-    session.player = replay.player;
-    session.phase = 'action';
-    session.currentEvent = null;
-    session.updatedAt = new Date().toISOString();
-    await saveFinalizedSession(storage, session);
-
-    if (aiEventCache) {
-      try {
-        await saveAiEventCache(c.env.KV, id, aiEventCache);
-      } catch (err) {
-        console.warn('[AI events] replay cache update failed:', err);
-      }
-    }
-
-    return c.json(buildSessionPayload(session, {
-      player: session.player,
-      phase: session.phase,
-      currentEvent: null,
-      replayResults: replay.actionResults,
-      replayTeamResults: replay.teamActionResults,
-      replayStopped: replay.stopped ?? null,
-    }));
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return c.json({ error: msg }, 400);
-  }
+  const body = await c.req.json().catch(() => ({}));
+  let updated: GameSession;
+  try { updated = moveToMatch(session, body.key, body.step); }
+  catch { return c.json({ error: '赛程已变化，请刷新后重试' }, 409); }
+  await saveFinalizedSession(storage, updated);
+  return c.json(playResponse(updated, 'weekly', {}));
 });
 
 app.post('/game/:sessionId/end-action-phase', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   try {
     assertNoActiveEventSequence(session);
@@ -1134,7 +1247,7 @@ app.post('/game/:sessionId/end-action-phase', async (c) => {
       }
     }
 
-    return c.json(buildSessionPayload(updated, {
+    return c.json(playResponse(updated, c.req.query('view'), {
       phase: updated.phase,
       activeEventSequence: updated.activeEventSequence ?? null,
     }));
@@ -1154,7 +1267,7 @@ app.post('/game/:sessionId/shop', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
@@ -1171,11 +1284,13 @@ app.post('/game/:sessionId/shop', async (c) => {
       shopTagsAdded,
       shopTagsRemoved,
     } = applyShopPurchase(session, itemId);
+    player.economy ??= economyOf(session.player);
+    recordCash(player,'services',player.stats.money-session.player.stats.money);
     session.player = player;
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
     return c.json({
-      player,
+      player: playerTerms(player),
       itemName,
       shopNarrative,
       shopNarrativePositive,
@@ -1200,21 +1315,24 @@ app.post('/game/:sessionId/pawn', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
   }
 
   try {
+    session.player.economy ??= economyOf(session.player);
+    const before = session.player.stats.money;
     const result = pawnItem(session.player, itemId);
     if (!result.success || !result.player) {
       return c.json({ error: result.message ?? '典当失败' }, 400);
     }
     session.player = result.player;
+    recordCash(session.player, 'services', session.player.stats.money - before);
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player: session.player, pawnValue: result.pawnValue });
+    return c.json({ player: playerTerms(session.player), pawnValue: result.pawnValue });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1230,21 +1348,24 @@ app.post('/game/:sessionId/housing', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
   }
 
   try {
+    session.player.economy ??= economyOf(session.player);
+    const before = session.player.stats.money;
     const result = applyHousingChange(session.player, tierId as HousingTierId);
     if (!result.success || !result.player) {
       return c.json({ error: result.message }, 400);
     }
     session.player = result.player;
+    recordCash(session.player, 'property', session.player.stats.money - before);
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player: session.player, message: result.message });
+    return c.json({ player: playerTerms(session.player), message: result.message });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1260,21 +1381,24 @@ app.post('/game/:sessionId/home-facility', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
   }
 
   try {
+    session.player.economy ??= economyOf(session.player);
+    const before = session.player.stats.money;
     const result = applyHomeFacilityUpgrade(session.player, facilityId as HomeFacilityId);
     if (!result.success || !result.player) {
       return c.json({ error: result.message }, 400);
     }
     session.player = result.player;
+    recordCash(session.player, 'property', session.player.stats.money - before);
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player: session.player, message: result.message });
+    return c.json({ player: playerTerms(session.player), message: result.message });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1290,21 +1414,24 @@ app.post('/game/:sessionId/home-asset', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
   }
 
   try {
+    session.player.economy ??= economyOf(session.player);
+    const before = session.player.stats.money;
     const result = applyHomeAssetAction(session.player, actionId as HomeAssetActionId);
     if (!result.success || !result.player) {
       return c.json({ error: result.message }, 400);
     }
     session.player = result.player;
+    recordCash(session.player, 'property', session.player.stats.money - before);
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player: session.player, message: result.message });
+    return c.json({ player: playerTerms(session.player), message: result.message });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1321,20 +1448,23 @@ app.post('/game/:sessionId/loan', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
   }
 
   try {
+    session.player.economy ??= economyOf(session.player);
+    const before = session.player.stats.money;
     const result = applyForLoan(session.player, amount, durationRounds);
     if (!result.success || !result.loan) {
       return c.json({ error: result.message ?? '贷款申请失败' }, 400);
     }
+    recordCash(session.player, 'borrowing', session.player.stats.money - before);
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player: session.player, loan: result.loan });
+    return c.json({ player: playerTerms(session.player), loan: result.loan });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1351,20 +1481,23 @@ app.post('/game/:sessionId/friend-loan', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
   }
 
   try {
+    session.player.economy ??= economyOf(session.player);
+    const before = session.player.stats.money;
     const result = applyFriendLoan(session.player, amount);
     if (!result.success || !result.loan) {
       return c.json({ error: result.message ?? '朋友借款申请失败' }, 400);
     }
+    recordCash(session.player, 'borrowing', session.player.stats.money - before);
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player: session.player, loan: result.loan });
+    return c.json({ player: playerTerms(session.player), loan: result.loan });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1380,7 +1513,7 @@ app.get('/game/meta/housing', (c) => c.json({
   cityProfiles: HOUSING_CITY_PROFILES,
   weeklyLivingExpense: WEEKLY_LIVING_EXPENSE,
 }));
-app.get('/game/meta/clubs', (c) => c.json({ clubs: CLUBS }));
+app.get('/game/meta/clubs', (c) => c.json({ clubs: CLUBS.map(publicClub) }));
 app.get('/game/meta/role-profiles', (c) => c.json({ roleProfiles: ROLE_PROFILES }));
 
 app.get('/game/:sessionId/clubs', async (c) => {
@@ -1401,7 +1534,7 @@ app.post('/game/:sessionId/apply-club', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  let session = await storage.sessions.load(id);
+  let session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
@@ -1413,7 +1546,7 @@ app.post('/game/:sessionId/apply-club', async (c) => {
     session = activateClubRuntime(session, clubId, 'club-application');
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player: session.player });
+    return c.json({ player: playerTerms(session.player) });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1430,7 +1563,7 @@ app.post('/game/:sessionId/team-response', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  let session = await storage.sessions.load(id);
+  let session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
@@ -1457,7 +1590,7 @@ app.post('/game/:sessionId/team-response', async (c) => {
     session.leaderboard = buildLeaderboard(session);
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json(buildSessionPayload(session, {
+    return c.json(playResponse(session, c.req.query('view'), {
       phase: getSessionPhase(session),
       player,
     }));
@@ -1476,7 +1609,7 @@ app.post('/game/:sessionId/team-practice', async (c) => {
   }
 
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
@@ -1487,7 +1620,7 @@ app.post('/game/:sessionId/team-practice', async (c) => {
     session.player = player;
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player, result });
+    return c.json({ player: playerTerms(player), result });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1497,7 +1630,7 @@ app.post('/game/:sessionId/team-practice', async (c) => {
 app.post('/game/:sessionId/team-meeting', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
@@ -1508,7 +1641,7 @@ app.post('/game/:sessionId/team-meeting', async (c) => {
     session.player = player;
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player, result });
+    return c.json({ player: playerTerms(player), result });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1518,7 +1651,7 @@ app.post('/game/:sessionId/team-meeting', async (c) => {
 app.post('/game/:sessionId/locker-room-talk', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
@@ -1529,7 +1662,7 @@ app.post('/game/:sessionId/locker-room-talk', async (c) => {
     session.player = player;
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player, result });
+    return c.json({ player: playerTerms(player), result });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1539,7 +1672,7 @@ app.post('/game/:sessionId/locker-room-talk', async (c) => {
 app.post('/game/:sessionId/retain-core-teammate', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
@@ -1550,7 +1683,7 @@ app.post('/game/:sessionId/retain-core-teammate', async (c) => {
     session.player = player;
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player, result });
+    return c.json({ player: playerTerms(player), result });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1565,7 +1698,7 @@ app.post('/game/:sessionId/team-training-focus', async (c) => {
     return c.json({ error: 'focus 必填' }, 400);
   }
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (getSessionPhase(session) !== 'action') {
     return c.json({ error: '当前不在行动阶段' }, 400);
@@ -1576,7 +1709,7 @@ app.post('/game/:sessionId/team-training-focus', async (c) => {
     session.player = player;
     session.updatedAt = new Date().toISOString();
     await saveFinalizedSession(storage, session);
-    return c.json({ player, result });
+    return c.json({ player: playerTerms(player), result });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: msg }, 400);
@@ -1587,7 +1720,7 @@ app.post('/game/:sessionId/team-training-focus', async (c) => {
 app.post('/game/:sessionId/leave-team', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   try {
     assertNoActiveEventSequence(session);
@@ -1611,7 +1744,7 @@ app.post('/game/:sessionId/leave-team', async (c) => {
   }
   session.updatedAt = new Date().toISOString();
   await saveFinalizedSession(storage, session);
-  return c.json({ player: session.player });
+  return c.json({ player: playerTerms(session.player) });
 });
 
 // 开场故事生成（仅 history 为空的新局调用）
@@ -1681,10 +1814,10 @@ function buildWorldClubSocialPosts(session: GameSession): SocialFeedPost[] {
   if (!pool) return [];
   const latestSummary = pool.seasonSummaries?.[0];
   const summaryPosts: SocialFeedPost[] = [];
-  if (latestSummary) {
-    const darkHorse = latestSummary.darkHorseClubIds.map((id) => displayClubName(session, id)).slice(0, 2);
-    const promoted = latestSummary.promotedClubIds.map((id) => displayClubName(session, id)).slice(0, 2);
-    const fallen = latestSummary.fallenClubIds.map((id) => displayClubName(session, id)).slice(0, 2);
+  if (latestSummary && session.player.week <= 2) {
+    const darkHorse = latestSummary.darkHorseClubIds.map((id) => historicalClubName(session, id, latestSummary.season)).slice(0, 2);
+    const promoted = latestSummary.promotedClubIds.map((id) => historicalClubName(session, id, latestSummary.season)).slice(0, 2);
+    const fallen = latestSummary.fallenClubIds.map((id) => historicalClubName(session, id, latestSummary.season)).slice(0, 2);
     const pieces = [
       darkHorse.length > 0 ? `黑马：${darkHorse.join('、')}` : '',
       promoted.length > 0 ? `升级：${promoted.join('、')}` : '',
@@ -1702,7 +1835,7 @@ function buildWorldClubSocialPosts(session: GameSession): SocialFeedPost[] {
   const playerTierChange = session.player.team?.lastTierChange;
   if (
     playerTierChange &&
-    latestSummary &&
+    latestSummary && session.player.week <= 2 &&
     playerTierChange.season === latestSummary.season &&
     playerTierChange.round === latestSummary.round
   ) {
@@ -1739,7 +1872,7 @@ function buildWorldClubSocialPosts(session: GameSession): SocialFeedPost[] {
     } else if (runtime.recentResults[0]) {
       const result = runtime.recentResults[0];
       const resultText = result.result === 'win'
-        ? '拿下冠军'
+        ? '取得胜利'
         : result.result === 'deep-run'
           ? '打进深轮'
           : result.result === 'early-exit'
@@ -1770,7 +1903,20 @@ function dedupeSocialPosts(posts: SocialFeedPost[]): SocialFeedPost[] {
 function buildWorldStorylineContext(session: GameSession): string[] {
   const pool = session.worldClubs;
   if (!pool) return [];
-  return Object.values(pool.runtimeByClubId)
+  const recent = pool.chronicle?.rivalries.find(link => link.lastSeason === pool.season &&
+    link.leftWins + link.rightWins >= 2 && !pool.league?.closures.some(old =>
+      old.orgId === link.rightId || (link.kind === 'club' && old.orgId === link.leftId)));
+  const story = pool.market?.stories.find(item => item.season === pool.season &&
+    ['breakthrough', 'injury-retirement', 'signing'].includes(item.kind));
+  const lastPost = pool.media?.posts.find(p => p.season === session.player.year &&
+    p.week >= session.player.week - 3 && ['interview','ranking','official','decision'].includes(p.kind));
+  const context = [
+    ...(lastPost ? [`已发表的${lastPost.role}观点（${lastPost.author}）“${lastPost.text}”`] : []),
+    ...(recent ? [`从 ${calendarYear(recent.since)} 年起，${recent.leftName} 对 ${recent.rightName} 共 ${recent.leftWins} 胜 ${recent.rightWins} 负。起因是${recent.origin}最近一次交锋为${recent.latest}`] : []),
+    ...(story ? [story.text] : []),
+  ];
+  const form = Object.values(pool.runtimeByClubId)
+    .filter(runtime => !getClub(runtime.clubId)?.isRival)
     .filter((runtime) => runtime.activeStorylines.length > 0 || runtime.recentResults.length > 0)
     .sort((a, b) => b.activeStorylines.length - a.activeStorylines.length || b.updatedRound - a.updatedRound)
     .slice(0, 6)
@@ -1784,6 +1930,7 @@ function buildWorldStorylineContext(session: GameSession): string[] {
         : 'recent=none';
       return `${name}: ${story}; ${recent}`;
     });
+  return [...context, ...form].slice(0, 6);
 }
 
 // 社区动态：LLM 模拟队友 / 俱乐部 / 对手的 X 风格帖子（每回合缓存一次）
@@ -1796,8 +1943,8 @@ app.get('/game/:sessionId/social-feed', async (c) => {
     return c.json({ error: '无效的 API Token' }, 401);
   }
 
-  const allKey = `social:${id}:all`;
-  const roundKey = `social:${id}:r${session.player.round}`;
+  const allKey = `social:public:${id}:all`;
+  const roundKey = `social:public:${id}:r${session.player.round}`;
   const MAX_FEED_LENGTH = 20;
 
   let allPosts: SocialFeedPost[] = [];
@@ -1818,10 +1965,10 @@ app.get('/game/:sessionId/social-feed', async (c) => {
 
   const ai = makeAiService(c.env, getExecutionCtx(c));
   const newPosts = await ai.simulateSocialFeed(
-    session.player,
+    playerTerms(session.player),
     session.history.slice(-5),
     session.leaderboard,
-    session.weeklyNews ?? [],
+    weeklyHeadlines(session),
   );
   const worldPosts = buildWorldClubSocialPosts(session);
 
@@ -1839,14 +1986,13 @@ app.get('/game/:sessionId/social-feed', async (c) => {
 app.post('/game/:sessionId/narrate-stream', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (!validateApiToken(c.req.header('authorization'), session.apiToken)) {
     return c.json({ error: '无效的 API Token' }, 401);
   }
-  if (getSessionPhase(session) !== 'event') {
-    return c.json({ error: '当前不在事件阶段' }, 400);
-  }
+  // The choice has already committed before the browser requests prose.
+  if (!session.history.length) return c.json({error:'暂无已结算事件'},400);
 
   const body = await c.req.json().catch(() => ({})) as {
     baseNarrative?: string;
@@ -1860,14 +2006,19 @@ app.post('/game/:sessionId/narrate-stream', async (c) => {
   const ai = makeAiService(c.env, getExecutionCtx(c));
   if (!ai.active) return c.json({ error: 'AI not active' }, 400);
 
+  const resolved = session.history.at(-1)!;
+  if (body.eventTitle !== undefined && body.eventTitle !== resolved.eventTitle) {
+    return c.json({ error: '该事件已结算，请查看当前结果' }, 409);
+  }
   const input = {
-    player: session.player,
-    baseNarrative: body.baseNarrative ?? '',
-    eventTitle: body.eventTitle ?? '',
-    choiceLabel: body.choiceLabel ?? '',
-    success: body.success ?? false,
-    customAction: body.customAction,
-    matchStats: body.matchStats,
+    player: playerTerms(session.player),
+    baseNarrative: resolved.narrative,
+    eventTitle: resolved.eventTitle,
+    choiceLabel: resolved.choiceLabel,
+    success: resolved.success,
+    customAction: body.customAction ? resolved.choiceLabel : undefined,
+    matchStats: resolved.matchStats,
+    matchTeam: resolved.teamSnapshot ?? null,
   };
 
   const encoder = new TextEncoder();
@@ -1899,7 +2050,7 @@ app.post('/game/:sessionId/narrate-stream', async (c) => {
 app.post('/game/:sessionId/narrate-shop', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (!validateApiToken(c.req.header('authorization'), session.apiToken)) {
     return c.json({ error: '无效的 API Token' }, 401);
@@ -1916,7 +2067,7 @@ app.post('/game/:sessionId/narrate-shop', async (c) => {
   if (!ai.active) return c.json({ narrative: baseNarrative });
 
   const narrative = await ai.narrateShopPurchase({
-    player: session.player,
+    player: playerTerms(session.player),
     itemName: body.itemName ?? '',
     baseNarrative,
     positive: body.positive,
@@ -1939,19 +2090,17 @@ app.get('/game/:sessionId/summary', async (c) => {
   }
 
   const ai = makeAiService(c.env, getExecutionCtx(c));
-  const summary = await ai.summarize(
-    session.player,
-    session.history,
-    session.ending,
-  );
-
-  return c.json({ summary, ending: session.ending });
+  const [summary, epilogue] = await Promise.all([
+    ai.summarize(session.player, session.history, session.ending),
+    generateEpilogue(ai, session, c.env.KV),
+  ]);
+  return c.json({ summary, ending: session.ending, epilogue });
 });
 
 app.post('/game/:sessionId/end-career', async (c) => {
   const id = c.req.param('sessionId');
   const storage = makeStorage(c.env);
-  const session = await storage.sessions.load(id);
+  const session = c.get('authorizedSession') ?? await storage.sessions.load(id);
   if (!session) return c.json({ error: 'session not found' }, 404);
   if (!validateApiToken(c.req.header('authorization'), session.apiToken)) {
     return c.json({ error: '无效的 API Token' }, 401);

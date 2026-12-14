@@ -1,7 +1,9 @@
+import { addAmateurSquad } from './amateurFixture.js';
 import { describe, expect, it } from 'vitest';
 import { getTournament } from '../../data/tournaments.js';
 import type { GameSession } from '../../types.js';
 import { applyChoice, createSession, endActionPhase, initPlayer } from '../gameEngine.js';
+import { MAX_ROUNDS } from '../constants.js';
 import { createTournamentInstance } from '../tournamentInstance.js';
 
 function entrant(tournamentId: string, stageIndex = 0): GameSession {
@@ -17,7 +19,9 @@ function entrant(tournamentId: string, stageIndex = 0): GameSession {
     progressionTier: tournament.progressionTier,
     stageIndex, resolveYear: 1, resolveWeek: 20,
   };
-  return createSession(player, 551);
+  const session = createSession(player, 551);
+  addAmateurSquad(session);
+  return session;
 }
 
 function finishStage(session: GameSession): { session: GameSession; intermediateCounts: number[] } {
@@ -46,6 +50,25 @@ function finishStage(session: GameSession): { session: GameSession; intermediate
 }
 
 describe('tournament participation accounting', () => {
+  it('archives only the matches actually played when a direct entry wins in the final career week', () => {
+    const id = 'y12-s-main-09';
+    const session = entrant(id, 0);
+    Object.assign(session.player, { round: MAX_ROUNDS - 1, year: 12, week: 48 });
+    const instance = createTournamentInstance(session, getTournament(id)!, { playerEntry: true });
+    session.activeTournamentInstance = instance;
+    Object.assign(session.player.pendingMatch!, { resolveYear: 12, resolveWeek: 48, groupRound: 'opening', tournamentInstanceId: instance.id });
+    const final = finishStage(session).session;
+    expect(final.status).toBe('ended');
+    expect(final.player.round).toBe(MAX_ROUNDS);
+    expect(final.player.pendingMatch).toBeNull();
+    expect(final.player.tournamentContext).toBeUndefined();
+    expect(final.activeTournamentInstance).toBeNull();
+    expect(final.tournamentHistory?.[0]?.playerMatches).toMatchObject([{ score: '2-0' }]);
+    expect(final.tournamentHistory?.[0]?.playerFinalPlacement).toBeUndefined();
+    expect(final.tournamentHistory?.[0]?.championClubId).toBeUndefined();
+    expect(final.player.tournamentParticipations).toBe(1);
+  });
+
   it('counts identical tier and progression tier once', () => {
     const result = finishStage(entrant('y1-c-01'));
     expect(result.session.player.tournamentParticipations).toBe(1);
@@ -76,6 +99,25 @@ describe('tournament participation accounting', () => {
     expect(final.session.player.tierParticipations.major).toBe(1);
   });
 
+  it('caps star player fame and experience after winning a Major', () => {
+    const session = entrant('y1-major-02', 5);
+    session.player.fame = 99;
+    session.player.stats.experience = 20;
+    const { player } = finishStage(session).session;
+    expect(player.tags).toContain('star-player');
+    expect(player.fame).toBe(100);
+    expect(player.stats.experience).toBe(20);
+  });
+
+  it('caps the veteran mentality bonus at the stat limit', () => {
+    const session = entrant('y1-c-01');
+    session.player.tierParticipations = { 's-main': 4 };
+    session.player.stats.mentality = 19;
+    const { player } = finishStage(session).session;
+    expect(player.tags).toContain('veteran');
+    expect(player.stats.mentality).toBe(20);
+  });
+
   it('does not recount a direct-entry group-stage retry', () => {
     const session = entrant('y1-s-main-01', 1);
     session.player.forceMatchResult = 'loss';
@@ -88,6 +130,29 @@ describe('tournament participation accounting', () => {
     expect(second.session.player.tierParticipations).toEqual({ 's-class': 1, 's-main': 1 });
   });
 
+  it('ends a double-elimination group on withdrawal without counting an unplayed entry toward promotion', () => {
+    const session = entrant('y1-a-01', 1);
+    session.phase = 'action';
+    session.player.stage = 'second';
+    session.player.fame = 40;
+    session.player.tierParticipations = { a: 2 };
+    session.player.tournamentParticipations = 2;
+    session.player.tierChampionships = { a: 1 };
+    session.player.restRounds = 1;
+    session.activeTournamentInstance = createTournamentInstance(session, getTournament('y1-a-01')!, { playerEntry: true });
+    session.player.pendingMatch!.tournamentInstanceId = session.activeTournamentInstance.id;
+
+    const start = endActionPhase(session).session;
+    const { session: next, result } = applyChoice(start, 'forfeit-injury');
+    expect(result.matchStats).toBeUndefined();
+    expect(next.player.pendingMatch).toBeNull();
+    expect(next.activeTournamentInstance).toBeNull();
+    expect(next.tournamentHistory?.[0]?.playerMatches).toMatchObject([{ score: '退赛' }]);
+    expect(next.player.tournamentParticipations).toBe(2);
+    expect(next.player.tierParticipations.a).toBe(2);
+    expect(next.player.promotionPending).toBeNull();
+  });
+
   it('recognizes a completed stage in a legacy save without the participation marker', () => {
     const first = finishStage(entrant('y1-b-01'));
     delete first.session.player.pendingMatch!.participationRecorded;
@@ -96,7 +161,7 @@ describe('tournament participation accounting', () => {
     expect(final.session.player.tierParticipations.b).toBe(1);
   });
 
-  it('keeps solo opponents, actual BO3 scores, awards and history aligned through settlement', () => {
+  it('keeps amateur opponents, actual BO3 scores, awards and history aligned through settlement', () => {
     const session = entrant('y1-b-01');
     session.activeTournamentInstance = createTournamentInstance(session, getTournament('y1-b-01')!, { playerEntry: true });
     session.player.pendingMatch!.tournamentInstanceId = session.activeTournamentInstance.id;

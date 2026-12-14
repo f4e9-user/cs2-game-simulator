@@ -1,0 +1,84 @@
+.group {
+  display: grid;
+  gap: 12px;
+  margin-block: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.block {
+  display: block;
+  min-width: 0;
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 14px;
+  color: var(--fg-1);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.block h3 { margin: 0; font-size: 16px; color: var(--text); }
+.block p, .interaction p, .terms small, .comment { margin: 6px 0; font-size: 13px; color: var(--fg-2); line-height: 1.65; }
+.block p:last-child, .interaction p:last-child { margin-bottom: 0; }
+.row, .rating {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.row > span, .rating span { font-size: 13px; color: var(--fg-2); }
+.rating { margin-block: 6px; font-size: 13px; }
+.rating b, .block p.highlight, .comment b { color: var(--ability); }
+.interaction, .item {
+  padding-block: 10px;
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+}
+.interaction:last-child, .item:last-child { padding-bottom: 0; }
+.interaction select, .block select {
+  flex: 1;
+  min-width: 140px;
+  max-width: 100%;
+  background: var(--row);
+  border: 1px solid var(--border);
+  color: var(--fg-1);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.block button, .interaction button { font-size: 13px; min-height: 38px; }
+.block button:disabled, .interaction button:disabled { color: var(--fg-2); opacity: .8; cursor: not-allowed; }
+.block summary, .extra summary { cursor: pointer; color: var(--fg-1); font-weight: 600; }
+.block details, .extra { margin-top: 10px; }
+.block details summary, .extra summary { color: var(--fg-2); font-size: 13px; }
+.terms { display: block; margin-block: 8px; line-height: 1.6; font-size: 13px; }
+.terms small { display: block; }
+.terms > span { display: block; color: var(--ability); }
+.quote {
+  display: block;
+  width: 100%;
+  padding: 4px 12px;
+  background: var(--row);
+  color: var(--fg-1);
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-block: 8px;
+}
+.quote:hover, .quote[aria-pressed=true] { border-color: var(--brand); }
+.block progress {
+  display: block;
+  margin-top: 12px;
+  height: 6px;
+  width: 100%;
+  border: none;
+  accent-color: var(--brand);
+}
+.attention { border-left: 3px solid var(--amber); }
+.block .warning { color: var(--gold); }
+@media (max-width: 600px) {
+  .group { gap: 10px; }
+  .block { padding: 12px; }
+  .interaction select, .block select, .interaction button, .block button { min-height: 42px; }
+}

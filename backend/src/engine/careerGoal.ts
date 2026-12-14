@@ -1,8 +1,10 @@
+import { PLANS_PER_YEAR } from '../../../shared/calendar.js';
 import type { Player, Stage } from '../types.js';
-import { buildYearTournaments, type Tournament } from '../data/tournaments.js';
+import { buildYearTournaments, getTournament, type Tournament } from '../data/tournaments.js';
 import { getClubProfile } from '../data/clubProfiles.js';
+import { qualificationFallbackSlots } from './qualification.js';
 import { getGate } from './stages.js';
-import { canSeeTournamentOpportunity, tournamentOpportunityStatus, tournamentQualificationStageWaiverApplies } from './tournamentEligibility.js';
+import { canReturnToBCircuit, canSignUpForTournament, firstMatchFitsCareer, tournamentOpportunityStatus, tournamentQualificationStageWaiverApplies } from './tournamentEligibility.js';
 
 export interface CareerGoalProgress {
   id: string;
@@ -14,7 +16,12 @@ export interface CareerGoalProgress {
 
 export interface CareerGoalOpportunity {
   tournamentId: string;
+  year: number;
   week: number;
+  day?: number;
+  firstDay?: number;
+  offset: number;
+  alternative: boolean;
   name: string;
   tier: string;
   available: boolean;
@@ -34,7 +41,7 @@ export interface CareerGoal {
 const STAGE_LABELS: Record<Stage, string> = {
   rookie: '路人新人',
   youth: '青训',
-  second: '二线',
+  second: '半职业',
   pro: '职业',
   retired: '退役',
 };
@@ -58,39 +65,65 @@ function tierLabel(tiers: string[]): string {
   return tiers.map((tier) => TIER_LABELS[tier] ?? tier).join('、');
 }
 
-function isUpcomingTournament(player: Player, tournament: Tournament): boolean {
-  if (!tournament.stages.includes(player.stage)) {
-    return tournamentQualificationStageWaiverApplies(player, tournament, 0);
-  }
-  if (tournament.signupWeeks === 'always') return true;
-  const currentWeek = player.week ?? 1;
-  return tournament.signupWeeks.some((week) => (
-    week >= currentWeek && week <= currentWeek + OPPORTUNITY_LOOKAHEAD_WEEKS
-  ));
-}
-
-function tournamentWeek(tournament: Tournament, currentWeek: number): number {
-  if (tournament.signupWeeks === 'always') return currentWeek;
-  return tournament.signupWeeks.find((week) => week >= currentWeek) ?? tournament.signupWeeks[0] ?? currentWeek;
-}
-
 function upcomingOpportunities(
   player: Player,
   playerPoints: number,
   predicate: (tournament: Tournament) => boolean,
 ): CareerGoalOpportunity[] {
-  return buildYearTournaments(player.year)
-    .filter((tournament) => isUpcomingTournament(player, tournament))
-    .filter(predicate)
-    .map((tournament) => ({
-      tournamentId: tournament.id,
-      week: tournamentWeek(tournament, player.week),
-      name: tournament.displayName,
-      tier: TIER_LABELS[tournament.progressionTier] ?? TIER_LABELS[tournament.tier] ?? tournament.tier,
-      available: canSeeTournamentOpportunity(player, tournament, playerPoints),
-      status: tournamentOpportunityStatus(player, tournament, playerPoints),
-    }))
-    .sort((a, b) => a.week - b.week || a.name.localeCompare(b.name))
+  if (player.pendingMatch || player.restRounds > 0) return [];
+  const currentYear = player.year ?? 1;
+  const currentWeek = player.week ?? 1;
+  const years = [currentYear];
+  if (currentWeek + OPPORTUNITY_LOOKAHEAD_WEEKS > PLANS_PER_YEAR) years.push(currentYear + 1);
+  const alternativeTier = player.stage === 'youth' ? 'c' : player.stage === 'second' ? 'b' : 'a';
+  const targets: CareerGoalOpportunity[] = [];
+  const alternatives: CareerGoalOpportunity[] = [];
+  const targetTickets = new Set<string>();
+
+  for (const year of years) {
+    for (const tournament of buildYearTournaments(year, player)) {
+      const alternative = !predicate(tournament);
+      const lowerCircuit = canReturnToBCircuit(player, tournament);
+      if (alternative && !lowerCircuit && (player.stage === 'rookie' || tournament.progressionTier !== alternativeTier)) continue;
+      const dates = tournament.signupWeeks === 'always'
+        ? (year === currentYear ? [currentWeek] : []) : tournament.signupWeeks;
+      const distance = (week: number) => (year - currentYear) * PLANS_PER_YEAR + week - currentWeek;
+      const week = dates.find((date) => distance(date) >= 0 && distance(date) <= OPPORTUNITY_LOOKAHEAD_WEEKS);
+      if (week === undefined || !firstMatchFitsCareer(year, week, player)) continue;
+      if (!tournament.stages.includes(player.stage) &&
+          !tournamentQualificationStageWaiverApplies(player, tournament, playerPoints)) continue;
+      const available = canSignUpForTournament(player, tournament, playerPoints, week);
+      if (alternative && !available) continue;
+      if (!alternative) {
+        for (const slot of tournament.qualificationTargets ?? []) {
+          for (const ticket of qualificationFallbackSlots(slot)) targetTickets.add(ticket);
+        }
+      }
+      (alternative ? alternatives : targets).push({
+        tournamentId: tournament.id,
+        year, week, day: tournament.signupDay, firstDay: tournament.firstDay, offset: distance(week), alternative,
+        name: tournament.displayName,
+        tier: TIER_LABELS[tournament.progressionTier] ?? TIER_LABELS[tournament.tier] ?? tournament.tier,
+        available,
+        status: tournamentOpportunityStatus(player, tournament, playerPoints, week),
+      });
+    }
+  }
+  // The calendar shows this week plus eleven more. A target exactly twelve
+  // weeks away is valid for the API, but cannot be clicked in this view yet.
+  if (!targets.some((item) => item.available && item.offset < OPPORTUNITY_LOOKAHEAD_WEEKS)) {
+    const qualifiers = alternatives.filter((item) => item.offset < OPPORTUNITY_LOOKAHEAD_WEEKS &&
+      getTournament(item.tournamentId)?.qualificationMilestones?.some((milestone) =>
+        milestone.rewards.some((reward) => targetTickets.has(reward.slot))));
+    targets.push(...(qualifiers.length ? qualifiers : alternatives));
+  }
+  return targets.sort((a, b) => a.offset - b.offset || a.name.localeCompare(b.name));
+}
+
+export function visibleOpportunities(goal: CareerGoal): CareerGoalOpportunity[] {
+  return goal.opportunities
+    .filter((item) => item.offset < OPPORTUNITY_LOOKAHEAD_WEEKS)
+    .sort((a, b) => Number(b.available) - Number(a.available));
 }
 
 function progress(id: string, label: string, current: number, target: number): CareerGoalProgress {
@@ -106,7 +139,7 @@ function progress(id: string, label: string, current: number, target: number): C
 
 function teamHint(player: Player): string | undefined {
   if (!player.team) return undefined;
-  const profile = getClubProfile(player.team.clubId, player.team.tier);
+  const profile = getClubProfile(player.team.orgId ?? player.team.clubId, player.team.tier);
   const status = player.team.teamStatus === 'trial'
     ? '试训期，先争取稳定出场'
     : player.team.teamStatus === 'rotation'
@@ -122,6 +155,10 @@ function teamHint(player: Player): string | undefined {
   return `${styleHint[profile.rosterStyle] ?? styleHint.balanced}。${status}。`;
 }
 
+export function isCareerClosing(player: Player): boolean {
+  return player.stage !== 'retired' && !player.pendingMatch && !firstMatchFitsCareer(player.year ?? 1, player.week ?? 1, player);
+}
+
 export function buildCareerGoal(player: Player, playerPoints = 0): CareerGoal {
   const hint = teamHint(player);
   if (player.stage === 'retired') {
@@ -135,11 +172,21 @@ export function buildCareerGoal(player: Player, playerPoints = 0): CareerGoal {
     };
   }
 
+  if (isCareerClosing(player)) {
+    return {
+      stage: player.stage,
+      stageLabel: STAGE_LABELS[player.stage],
+      summary: '新赛事的首战已在退役后。完成剩余周次，准备生涯结算。',
+      goals: [],
+      opportunities: [],
+    };
+  }
+
   if (player.stage === 'rookie') {
     return {
       stage: player.stage,
       stageLabel: STAGE_LABELS[player.stage],
-      summary: '可直接申请青训战队，赛事履历和特质会影响申请评分。',
+      summary: '可直接申请青训，赛事履历和特质会影响申请评分。也可通过高分天梯争取一队试训。',
       teamHint: hint,
       nextStageLabel: STAGE_LABELS.youth,
       goals: [
@@ -181,20 +228,26 @@ export function buildCareerGoal(player: Player, playerPoints = 0): CareerGoal {
 
   const sClassParticipations = sumTiers(player.tierParticipations ?? {}, ['s-qualifier', 's-main', 'major']);
   const sClassChampionships = sumTiers(player.tierChampionships ?? {}, ['s-main', 'major']);
+  const opportunities = upcomingOpportunities(
+    player,
+    playerPoints,
+    (tournament) => ['s-qualifier', 's-main', 'major'].includes(tournament.progressionTier),
+  );
+  const needsLowerCircuit = opportunities.some((opportunity) =>
+    opportunity.available && opportunity.offset < OPPORTUNITY_LOOKAHEAD_WEEKS &&
+    getTournament(opportunity.tournamentId)?.tier === 'b');
   return {
     stage: player.stage,
     stageLabel: STAGE_LABELS[player.stage],
-    summary: '冲击 S 级赛事、Major、名气和传奇结局。',
+    summary: needsLowerCircuit
+      ? '你仍是职业选手，可跟随当前战队参加 B 级赛事，积累 VRS 和 A 级预选资格。'
+      : '冲击 S 级赛事、Major、名气和传奇结局。',
     teamHint: hint,
     goals: [
       progress('s-participations', 'S 级与 Major 参赛', sClassParticipations, 4),
       progress('s-championships', 'S 级或 Major 冠军', sClassChampionships, 1),
       progress('fame', '名气', player.fame ?? 0, 60),
     ],
-    opportunities: upcomingOpportunities(
-      player,
-      playerPoints,
-      (tournament) => ['s-qualifier', 's-main', 'major'].includes(tournament.progressionTier),
-    ),
+    opportunities,
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildYearTournaments } from '../../data/tournaments.js';
-import { buildCareerGoal } from '../careerGoal.js';
+import { buildCareerGoal, visibleOpportunities } from '../careerGoal.js';
 import type { Player } from '../../types.js';
 
 function player(overrides: Partial<Player>): Player {
@@ -73,6 +73,29 @@ function player(overrides: Partial<Player>): Player {
 }
 
 describe('buildCareerGoal', () => {
+  it('limits stage waivers to the actual signup window and uses the correct year for next season', () => {
+    const team = {
+      clubId: 'club-school-team', name: '校队', tag: 'SCH', region: '本地', tier: 'youth',
+      monthlySalary: 10, joinedRound: 4, teamStatus: 'starter',
+    } as const;
+    const goal = buildCareerGoal(player({
+      year: 1, week: 52, stage: 'youth', fame: 10, team, qualificationSlots: { 'b-seed': 2 },
+    }));
+    expect(goal.opportunities.length).toBeGreaterThan(0);
+    expect(goal.opportunities.every((event) => event.year === 2 && event.week <= 12)).toBe(true);
+    expect(goal.opportunities.map((event) => event.week)).toEqual([2, 3, 5, 7, 9, 12]);
+  });
+
+  it('keeps an actionable lower division when the only eligible target is just outside the calendar', () => {
+    const goal = buildCareerGoal(player({ stage: 'youth', week: 16, fame: 0,
+      team: { clubId: 'club-school-team', name: '校队', tag: 'SCH', region: '本地', tier: 'youth',
+        monthlySalary: 10, joinedRound: 4, teamStatus: 'starter' } }));
+    expect(goal.opportunities).toContainEqual(expect.objectContaining({
+      tournamentId: 'y1-c-04', week: 22, alternative: true, available: true,
+    }));
+    expect(goal.opportunities).toContainEqual(expect.objectContaining({ tournamentId: 'y1-b-11', offset: 12 }));
+  });
+
   it('offers rookie youth applications without requiring match history and keeps upcoming open events', () => {
     const goal = buildCareerGoal(player({
       stage: 'rookie',
@@ -115,7 +138,7 @@ describe('buildCareerGoal', () => {
       tierChampionships: { a: 0 },
     }));
 
-    expect(youthGoal.nextStageLabel).toBe('二线');
+    expect(youthGoal.nextStageLabel).toBe('半职业');
     expect(youthGoal.goals).toEqual(expect.arrayContaining([
       expect.objectContaining({ label: 'B 级赛事参赛', current: 2, target: 3 }),
       expect.objectContaining({ label: 'B 级赛事冠军', current: 1, target: 1, completed: true }),
@@ -156,6 +179,22 @@ describe('buildCareerGoal', () => {
     ]));
   });
 
+  it.each(['semi-pro', 'youth'] as const)('offers a playable cross-year schedule for a pro on a %s team with zero VRS', (tier) => {
+    const goal = buildCareerGoal(player({
+      stage: 'pro', fame: 100, year: 9, week: 52,
+      team: {
+        clubId: 'club-sea-reach', name: '测试战队', tag: 'TST', region: 'CN',
+        tier, monthlySalary: 20, joinedRound: 100, teamStatus: 'starter',
+      },
+    }), 0);
+    expect(goal.stage).toBe('pro');
+    expect(goal.summary).toContain('B 级赛事');
+    expect(visibleOpportunities(goal)[0]).toMatchObject({
+      tournamentId: 'y10-b-01', year: 10, week: 2, offset: 2, available: true, alternative: true,
+    });
+    expect(goal.goals.some((item) => item.id === 's-championships')).toBe(true);
+  });
+
   it('marks gated A-tier opportunities unavailable without the required ticket', () => {
     const blockedGoal = buildCareerGoal(player({
       stage: 'second',
@@ -187,6 +226,7 @@ describe('buildCareerGoal', () => {
     const ticketGoal = buildCareerGoal(player({
       stage: 'second',
       week: 22,
+      day: 5,
       fame: 20,
       team: {
         clubId: 'semi-pro-test',

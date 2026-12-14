@@ -1,0 +1,689 @@
+{
+  "worlds": 8,
+  "seasons": 20,
+  "clubSeasons": 8640,
+  "academy": {
+    "packages": 19,
+    "internalReplacements": 72,
+    "firstTeamCallUps": 15,
+    "rebuilt": 17
+  },
+  "investments": 1014,
+  "cuts": 850,
+  "insolvent": 317,
+  "closures": 44,
+  "press": {
+    "rumours": 75,
+    "confirmed": 27,
+    "denied": 45,
+    "closureAfterReport": 3,
+    "direct": 20,
+    "investment": 32
+  },
+  "risingRegions": 73,
+  "legacyClubs": 52,
+  "legends": 177,
+  "personalRematches": 39,
+  "clubRematches": 622,
+  "academyReunions": 31,
+  "majorCount": 320,
+  "majorMaps": 35592,
+  "overtimes": 4029,
+  "scores": {
+    "1-0": 5120,
+    "2-1": 4873,
+    "2-0": 7287,
+    "3-1": 135,
+    "3-2": 92,
+    "3-0": 93
+  },
+  "champions": {
+    "semi-pro": 0,
+    "pro": 25,
+    "top": 295,
+    "youth": 0
+  },
+  "events": {
+    "departure": 1931,
+    "injury": 561,
+    "release": 3378,
+    "signing": 2747,
+    "breakthrough": 884,
+    "academy-rejection": 1020,
+    "retirement": 5240,
+    "dissolution": 415,
+    "injury-retirement": 58
+  },
+  "examples": [
+    {
+      "seed": 104,
+      "dynasty": {
+        "orgId": "club-steppe-titan",
+        "name": "苍鳞",
+        "start": 8,
+        "end": 10,
+        "majors": 3,
+        "eliteTitles": 10,
+        "label": "王朝",
+        "core": [
+          "Snegyr",
+          "Sersk",
+          "Tishko",
+          "IskraV"
+        ]
+      },
+      "legend": {
+        "playerId": "club-steppe-titan:starter-4",
+        "name": "Tishko",
+        "clubs": [
+          "苍鳞"
+        ],
+        "majors": 11,
+        "eliteTitles": 28,
+        "mvps": 12,
+        "majorMvps": 5,
+        "score": 256,
+        "firstSeason": -1,
+        "lastSeason": 17,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-titan-corp",
+        "leftName": "Red Orbit",
+        "rightId": "club-steppe-titan",
+        "rightName": "苍鳞",
+        "since": 2,
+        "origin": "IEM Shenzhen Major 2027决赛，苍鳞 战胜了 Red Orbit。",
+        "latest": "StarLadder StarSeries S39决赛，苍鳞 战胜了 Red Orbit。",
+        "lastSeason": 20,
+        "leftWins": 20,
+        "rightWins": 34,
+        "meetings": 54,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-mongol-academy:transfer-prospect-14-gbouu8",
+        "leftName": "Eren",
+        "rightId": "club-mongol-academy@5",
+        "rightName": "高塔之光青训",
+        "since": 19,
+        "origin": "高塔之光青训 选择 Altba 首发。青训选手 Eren 在 Entry 位置没有等到机会，将另寻下家。",
+        "latest": "Late Season Open Europe · 入围赛，北陆猎手青训 战胜了 高塔之光青训。",
+        "lastSeason": 20,
+        "leftWins": 3,
+        "rightWins": 1,
+        "meetings": 4,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 18,
+        "clubId": "club-dragon-corp",
+        "orgId": "club-dragon-corp",
+        "name": "龙腾电竞",
+        "region": "中国",
+        "tier": "pro",
+        "successorId": "club-dragon-corp@19",
+        "successorName": "高塔竞技",
+        "successorRegion": "CIS / 东欧",
+        "successorTier": "semi-pro"
+      }
+    },
+    {
+      "seed": 105,
+      "dynasty": {
+        "orgId": "club-phantom-esports",
+        "name": "Phantom Esports",
+        "start": 15,
+        "end": 17,
+        "majors": 6,
+        "eliteTitles": 12,
+        "label": "王朝",
+        "core": [
+          "Marxito",
+          "Mirych",
+          "IskraV",
+          "KorinQ"
+        ]
+      },
+      "legend": {
+        "playerId": "club-steppe-titan:starter-5",
+        "name": "IskraV",
+        "clubs": [
+          "苍鳞",
+          "Phantom Esports"
+        ],
+        "majors": 12,
+        "eliteTitles": 42,
+        "mvps": 19,
+        "majorMvps": 4,
+        "score": 325,
+        "firstSeason": -1,
+        "lastSeason": 17,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-steppe-titan",
+        "leftName": "苍鳞",
+        "rightId": "club-sovereign",
+        "rightName": "Sovereign",
+        "since": 1,
+        "origin": "IEM Shanghai Major 2026决赛，苍鳞 战胜了 Sovereign。",
+        "latest": "ESL Pro League Season 35 · 半决赛，苍鳞 战胜了 Sovereign。",
+        "lastSeason": 18,
+        "leftWins": 29,
+        "rightWins": 25,
+        "meetings": 54,
+        "intensity": "初生",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-mars-esports:transfer-prospect-16-g9w2yl",
+        "leftName": "江阳",
+        "rightId": "club-mars-esports",
+        "rightName": "火星电竞",
+        "since": 19,
+        "origin": "火星电竞 选择 Skolf 首发。青训选手 江阳 在 AWPer 位置没有等到机会，将另寻下家。",
+        "latest": "Rising Stars Finals North America 2045 · 入围赛，Red Orbit 青训 战胜了 火星电竞。",
+        "lastSeason": 20,
+        "leftWins": 2,
+        "rightWins": 0,
+        "meetings": 2,
+        "intensity": "激烈",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 18,
+        "clubId": "club-south-surge",
+        "orgId": "club-south-surge",
+        "name": "南潮战队",
+        "region": "南美",
+        "tier": "semi-pro",
+        "successorId": "club-south-surge@19",
+        "successorName": "星环新星",
+        "successorRegion": "亚太",
+        "successorTier": "semi-pro"
+      }
+    },
+    {
+      "seed": 106,
+      "dynasty": {
+        "orgId": "club-steppe-titan",
+        "name": "苍鳞",
+        "start": 5,
+        "end": 7,
+        "majors": 3,
+        "eliteTitles": 10,
+        "label": "王朝",
+        "core": [
+          "Snegyr",
+          "UudamX",
+          "Skvor",
+          "Tishko",
+          "IskraV"
+        ]
+      },
+      "legend": {
+        "playerId": "club-steppe-titan:starter-3",
+        "name": "Skvor",
+        "clubs": [
+          "苍鳞"
+        ],
+        "majors": 8,
+        "eliteTitles": 36,
+        "mvps": 19,
+        "majorMvps": 3,
+        "score": 263,
+        "firstSeason": -1,
+        "lastSeason": 14,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-zenith-legacy",
+        "leftName": "天生赢家",
+        "rightId": "club-steppe-titan",
+        "rightName": "苍鳞",
+        "since": 3,
+        "origin": "BLAST Bounty Season 5决赛，天生赢家 战胜了 苍鳞。",
+        "latest": "YaLLa Compass Warsaw 2045 · 入围赛，苍鳞 战胜了 天生赢家。",
+        "lastSeason": 20,
+        "leftWins": 21,
+        "rightWins": 28,
+        "meetings": 49,
+        "intensity": "初生",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-sovereign:transfer-prospect-8-bhqc5v",
+        "leftName": "Rael",
+        "rightId": "club-sovereign",
+        "rightName": "Sovereign",
+        "since": 12,
+        "origin": "Sovereign 选择 Yestin 首发。青训选手 Rael 在 AWPer 位置没有等到机会，将另寻下家。",
+        "latest": "StarLadder StarSeries S35 · 小组赛，Sovereign 战胜了 南潮战队。",
+        "lastSeason": 18,
+        "leftWins": 6,
+        "rightWins": 4,
+        "meetings": 10,
+        "intensity": "激烈",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 19,
+        "clubId": "club-mountain-guard",
+        "orgId": "club-mountain-guard",
+        "name": "山岗守卫",
+        "region": "北美",
+        "tier": "pro",
+        "successorId": "club-mountain-guard@20",
+        "successorName": "夜航竞技",
+        "successorRegion": "北美",
+        "successorTier": "semi-pro"
+      }
+    },
+    {
+      "seed": 107,
+      "dynasty": {
+        "orgId": "club-canopy",
+        "name": "Mata Alta",
+        "start": 3,
+        "end": 5,
+        "majors": 4,
+        "eliteTitles": 8,
+        "label": "王朝",
+        "core": [
+          "Oncinha",
+          "Veylor",
+          "Valez",
+          "Liekko",
+          "Yntyk"
+        ]
+      },
+      "legend": {
+        "playerId": "club-nova-titan:starter-1",
+        "name": "Veylor",
+        "clubs": [
+          "Hexwing",
+          "Mata Alta"
+        ],
+        "majors": 9,
+        "eliteTitles": 17,
+        "mvps": 15,
+        "majorMvps": 5,
+        "score": 212,
+        "firstSeason": -5,
+        "lastSeason": 11,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-steppe-titan",
+        "leftName": "苍鳞",
+        "rightId": "club-canopy",
+        "rightName": "Mata Alta",
+        "since": 2,
+        "origin": "IEM Shanghai 2027决赛，苍鳞 战胜了 Mata Alta。",
+        "latest": "ESL Pro League Season 34 · 小组赛，Mata Alta 战胜了 苍鳞。",
+        "lastSeason": 17,
+        "leftWins": 20,
+        "rightWins": 24,
+        "meetings": 44,
+        "intensity": "初生",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-starforge:transfer-prospect-6-16cfaxh",
+        "leftName": "Minko",
+        "rightId": "club-starforge",
+        "rightName": "星锻战队",
+        "since": 10,
+        "origin": "星锻战队 选择 Tano 首发。青训选手 Minko 在 AWPer 位置没有等到机会，将另寻下家。",
+        "latest": "Regional Masters South America 2045 · 入围赛，星锻战队 战胜了 启明电竞。",
+        "lastSeason": 20,
+        "leftWins": 4,
+        "rightWins": 8,
+        "meetings": 12,
+        "intensity": "激烈",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 20,
+        "clubId": "club-apex-gaming",
+        "orgId": "club-apex-gaming",
+        "name": "Apex Gaming",
+        "region": "欧洲",
+        "tier": "top",
+        "successorId": "club-apex-gaming@21",
+        "successorName": "长风先锋",
+        "successorRegion": "欧洲",
+        "successorTier": "pro"
+      }
+    },
+    {
+      "seed": 108,
+      "dynasty": {
+        "orgId": "club-burrow",
+        "name": "Burrow",
+        "start": 8,
+        "end": 10,
+        "majors": 4,
+        "eliteTitles": 7,
+        "label": "王朝",
+        "core": [
+          "Clolf",
+          "Halko",
+          "Eiven",
+          "Laskin",
+          "Vexo"
+        ]
+      },
+      "legend": {
+        "playerId": "club-nova-titan:starter-1",
+        "name": "Veylor",
+        "clubs": [
+          "Hexwing"
+        ],
+        "majors": 11,
+        "eliteTitles": 22,
+        "mvps": 17,
+        "majorMvps": 5,
+        "score": 253,
+        "firstSeason": -5,
+        "lastSeason": 14,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-titan-corp",
+        "leftName": "Red Orbit",
+        "rightId": "club-zenith-legacy",
+        "rightName": "天生赢家",
+        "since": 1,
+        "origin": "ESL Pro League Season 2决赛，天生赢家 战胜了 Red Orbit。",
+        "latest": "StarLadder StarSeries S39 · 八强赛，Red Orbit 战胜了 天生赢家。",
+        "lastSeason": 20,
+        "leftWins": 24,
+        "rightWins": 29,
+        "meetings": 53,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-meteor-prime:transfer-prospect-8-mjhi5h",
+        "leftName": "Starbreak",
+        "rightId": "club-meteor-prime",
+        "rightName": "Skyfold",
+        "since": 12,
+        "origin": "Skyfold 选择 Mauzinho 首发。青训选手 Starbreak 在 Entry 位置没有等到机会，将另寻下家。",
+        "latest": "ESL Pro League Season 40 · 八强赛，Skyfold 战胜了 南十字。",
+        "lastSeason": 20,
+        "leftWins": 5,
+        "rightWins": 7,
+        "meetings": 12,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 18,
+        "clubId": "club-ocean-elite",
+        "orgId": "club-ocean-elite",
+        "name": "海洋精英",
+        "region": "大洋洲",
+        "tier": "semi-pro",
+        "successorId": "club-ocean-elite@19",
+        "successorName": "晨曦竞技",
+        "successorRegion": "大洋洲",
+        "successorTier": "semi-pro"
+      }
+    },
+    {
+      "seed": 109,
+      "dynasty": {
+        "orgId": "club-northlight",
+        "name": "北灯战队",
+        "start": 17,
+        "end": 19,
+        "majors": 5,
+        "eliteTitles": 10,
+        "label": "王朝",
+        "core": [
+          "Denzo",
+          "Skytrail",
+          "书海"
+        ]
+      },
+      "legend": {
+        "playerId": "club-nova-titan:starter-1",
+        "name": "Veylor",
+        "clubs": [
+          "Hexwing"
+        ],
+        "majors": 6,
+        "eliteTitles": 31,
+        "mvps": 16,
+        "majorMvps": 5,
+        "score": 227,
+        "firstSeason": -5,
+        "lastSeason": 13,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-gilded-kite",
+        "leftName": "Gilded Kite",
+        "rightId": "club-phantom-esports",
+        "rightName": "Phantom Esports",
+        "since": 1,
+        "origin": "IEM Rio 2026决赛，Gilded Kite 战胜了 Phantom Esports。",
+        "latest": "Galaxy Battle Prague 2044 · 入围赛，Phantom Esports 战胜了 Gilded Kite。",
+        "lastSeason": 19,
+        "leftWins": 23,
+        "rightWins": 13,
+        "meetings": 36,
+        "intensity": "初生",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-zenith-legacy:transfer-prospect-1-129tadb",
+        "leftName": "Dimsk",
+        "rightId": "club-zenith-legacy",
+        "rightName": "天生赢家",
+        "since": 6,
+        "origin": "天生赢家 选择 Volnyk 首发。青训选手 Dimsk 在 Entry 位置没有等到机会，将另寻下家。",
+        "latest": "BLAST Rivals Bucharest Season 39 · 小组赛，天生赢家 战胜了 Mata Alta。",
+        "lastSeason": 20,
+        "leftWins": 18,
+        "rightWins": 15,
+        "meetings": 33,
+        "intensity": "沉寂",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 18,
+        "clubId": "club-south-surge",
+        "orgId": "club-south-surge",
+        "name": "南潮战队",
+        "region": "南美",
+        "tier": "semi-pro",
+        "successorId": "club-south-surge@19",
+        "successorName": "逐浪之光",
+        "successorRegion": "南美",
+        "successorTier": "semi-pro"
+      }
+    },
+    {
+      "seed": 110,
+      "dynasty": {
+        "orgId": "club-zenith-legacy",
+        "name": "天生赢家",
+        "start": 7,
+        "end": 9,
+        "majors": 4,
+        "eliteTitles": 10,
+        "label": "王朝",
+        "core": [
+          "Tavun",
+          "KorinQ",
+          "KlymX",
+          "AlvikQ",
+          "Veskar"
+        ]
+      },
+      "legend": {
+        "playerId": "club-zenith-legacy:starter-3",
+        "name": "KlymX",
+        "clubs": [
+          "天生赢家",
+          "峰力战队"
+        ],
+        "majors": 10,
+        "eliteTitles": 28,
+        "mvps": 17,
+        "majorMvps": 4,
+        "score": 257,
+        "firstSeason": -4,
+        "lastSeason": 13,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-zenith-legacy",
+        "leftName": "天生赢家",
+        "rightId": "club-steppe-titan",
+        "rightName": "苍鳞",
+        "since": 1,
+        "origin": "ESL Pro League Season 2决赛，苍鳞 战胜了 天生赢家。",
+        "latest": "IEM Melbourne Major 2045 · 小组出线战，苍鳞 战胜了 天生赢家。",
+        "lastSeason": 20,
+        "leftWins": 28,
+        "rightWins": 25,
+        "meetings": 53,
+        "intensity": "初生",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-golden-grain:transfer-prospect-11-sjma8r",
+        "leftName": "Kirych",
+        "rightId": "club-golden-grain",
+        "rightName": "天生赢家青训",
+        "since": 14,
+        "origin": "天生赢家青训 选择 Kirko 首发。青训选手 Kirych 在 Entry 位置没有等到机会，将另寻下家。",
+        "latest": "Last Chance Rookie Cup East Asia · 半决赛，天生赢家青训 战胜了 晨曦竞技青训。",
+        "lastSeason": 20,
+        "leftWins": 6,
+        "rightWins": 8,
+        "meetings": 14,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 19,
+        "clubId": "club-south-surge",
+        "orgId": "club-south-surge",
+        "name": "南潮战队",
+        "region": "南美",
+        "tier": "semi-pro",
+        "successorId": "club-south-surge@20",
+        "successorName": "远岸竞技",
+        "successorRegion": "南美",
+        "successorTier": "semi-pro"
+      }
+    },
+    {
+      "seed": 111,
+      "dynasty": {
+        "orgId": "club-arctic-surge",
+        "name": "极地浪潮",
+        "start": 13,
+        "end": 15,
+        "majors": 4,
+        "eliteTitles": 10,
+        "label": "王朝",
+        "core": [
+          "Kirka",
+          "Rafalino",
+          "Kiro",
+          "Danito"
+        ]
+      },
+      "legend": {
+        "playerId": "club-sovereign:starter-3",
+        "name": "Sverik",
+        "clubs": [
+          "Sovereign"
+        ],
+        "majors": 7,
+        "eliteTitles": 28,
+        "mvps": 16,
+        "majorMvps": 5,
+        "score": 228,
+        "firstSeason": -3,
+        "lastSeason": 12,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-sovereign",
+        "leftName": "Sovereign",
+        "rightId": "club-steppe-titan",
+        "rightName": "苍鳞",
+        "since": 1,
+        "origin": "IEM Shanghai Major 2026决赛，Sovereign 战胜了 苍鳞。",
+        "latest": "ESL Challenger League Season 40 · 入围赛，Sovereign 战胜了 苍鳞。",
+        "lastSeason": 20,
+        "leftWins": 24,
+        "rightWins": 25,
+        "meetings": 49,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-dragon-corp:transfer-prospect-15-1aa0asq",
+        "leftName": "北桥",
+        "rightId": "club-dragon-corp@15",
+        "rightName": "金穗先锋",
+        "since": 19,
+        "origin": "金穗先锋 选择 清风 首发。青训选手 北桥 在 Support 位置没有等到机会，将另寻下家。",
+        "latest": "Regional Masters Europe 2045 Open Qualifier · 入围赛，金穗先锋 战胜了 晨曦之翼青训。",
+        "lastSeason": 20,
+        "leftWins": 0,
+        "rightWins": 1,
+        "meetings": 1,
+        "intensity": "初生",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 16,
+        "clubId": "club-silver-wolves",
+        "orgId": "club-silver-wolves",
+        "name": "银狼电竞",
+        "region": "中国",
+        "tier": "semi-pro",
+        "successorId": "club-silver-wolves@17",
+        "successorName": "晨曦之翼",
+        "successorRegion": "中国",
+        "successorTier": "semi-pro"
+      }
+    }
+  ]
+}

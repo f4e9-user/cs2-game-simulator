@@ -1,0 +1,727 @@
+{
+  "season": 20,
+  "weeks": 912,
+  "age": 35,
+  "ending": "loyal-veteran",
+  "events": 1912,
+  "news": 3902,
+  "actualBytes": 1001773,
+  "team": "Phantom Esports",
+  "titles": 28,
+  "majors": 2,
+  "matches": 245,
+  "topPlayer": {
+    "playerId": "club-rift-academy:starter-2",
+    "name": "Blueline",
+    "clubs": [
+      "裂隙学院",
+      "山岗守卫"
+    ],
+    "majors": 6,
+    "eliteTitles": 18,
+    "mvps": 11,
+    "majorMvps": 3,
+    "score": 165,
+    "firstSeason": 7,
+    "lastSeason": 19,
+    "status": "离开赛场",
+    "label": "传奇"
+  },
+  "protagonist": {
+    "playerId": "player",
+    "name": "林川",
+    "clubs": [
+      "Phantom Esports"
+    ],
+    "majors": 2,
+    "eliteTitles": 22,
+    "mvps": 21,
+    "majorMvps": 1,
+    "score": 159,
+    "firstSeason": 5,
+    "lastSeason": 19,
+    "status": "离开赛场",
+    "label": "传奇"
+  },
+  "personalRanking": 2,
+  "dynastyCount": 7,
+  "topDynasty": {
+    "orgId": "club-ocean-elite",
+    "name": "海洋精英",
+    "start": 17,
+    "end": 19,
+    "majors": 4,
+    "eliteTitles": 6,
+    "label": "王朝",
+    "core": [
+      "Reiji",
+      "Dayline",
+      "Blosen",
+      "Starshift",
+      "Trelio"
+    ]
+  },
+  "ph": {
+    "orgId": "club-phantom-esports",
+    "name": "Phantom Esports",
+    "start": 15,
+    "end": 17,
+    "majors": 2,
+    "eliteTitles": 5,
+    "label": "王朝",
+    "core": [
+      "林川",
+      "星远",
+      "Jalil",
+      "Ironhop",
+      "Seadrift"
+    ]
+  },
+  "legends": 16,
+  "duel": {
+    "kind": "club",
+    "leftId": "club-phantom-esports",
+    "leftName": "Phantom Esports",
+    "rightId": "club-mountain-guard",
+    "rightName": "山岗守卫",
+    "since": 11,
+    "origin": "PGL Shanghai Major 2035决赛，山岗守卫 战胜了 Phantom Esports。",
+    "latest": "BLAST Open Singapore Season 33 · 小组赛，Phantom Esports 战胜了 山岗守卫。",
+    "lastSeason": 17,
+    "leftWins": 5,
+    "rightWins": 5,
+    "meetings": 10,
+    "intensity": "激烈",
+    "involvingPlayer": true
+  },
+  "youth": {
+    "kind": "person",
+    "leftId": "club-steppe-titan:transfer-prospect-4-15d2rnd",
+    "leftName": "Nurul",
+    "rightId": "club-steppe-titan",
+    "rightName": "草原泰坦",
+    "since": 7,
+    "origin": "草原泰坦 选择 Oren 首发。青训选手 Nurul 在 Support 位置没有等到机会，将另寻下家。",
+    "latest": "Esports World Cup 2043 · 半决赛，巴西黎明 战胜了 草原泰坦。",
+    "lastSeason": 18,
+    "leftWins": 15,
+    "rightWins": 10,
+    "meetings": 25,
+    "intensity": "激烈",
+    "involvingPlayer": false
+  },
+  "dissolved": [
+    {
+      "season": 10,
+      "clubId": "club-south-surge",
+      "orgId": "club-south-surge",
+      "name": "南潮战队",
+      "region": "南美",
+      "tier": "youth",
+      "balance": -437,
+      "successorId": "club-south-surge@11",
+      "successorName": "北陆电竞",
+      "successorRegion": "南美",
+      "successorTier": "youth"
+    }
+  ],
+  "rising": [
+    {
+      "region": "大洋洲",
+      "season": 19,
+      "strength": 70,
+      "titles": 4,
+      "majorTitles": 2,
+      "clubs": 2,
+      "delta": 4,
+      "history": [
+        {
+          "season": 12,
+          "strength": 65,
+          "titles": 3,
+          "majorTitles": 1
+        },
+        {
+          "season": 13,
+          "strength": 64,
+          "titles": 2,
+          "majorTitles": 0
+        },
+        {
+          "season": 14,
+          "strength": 64,
+          "titles": 1,
+          "majorTitles": 0
+        },
+        {
+          "season": 15,
+          "strength": 64,
+          "titles": 2,
+          "majorTitles": 0
+        },
+        {
+          "season": 16,
+          "strength": 61,
+          "titles": 1,
+          "majorTitles": 0
+        },
+        {
+          "season": 17,
+          "strength": 63,
+          "titles": 6,
+          "majorTitles": 1
+        },
+        {
+          "season": 18,
+          "strength": 66,
+          "titles": 6,
+          "majorTitles": 1
+        },
+        {
+          "season": 19,
+          "strength": 70,
+          "titles": 4,
+          "majorTitles": 2
+        }
+      ],
+      "rising": true
+    }
+  ],
+  "decisions": {
+    "qwen": 15,
+    "local": 213
+  },
+  "qwenExamples": [
+    {
+      "round": 4,
+      "kind": "core",
+      "title": "海峡青训 确定建队核心",
+      "text": "海峡青训 准备围绕 Taerei 组建下赛季阵容。其他位置的选手开始重新考虑去留。"
+    },
+    {
+      "round": 100,
+      "kind": "rebuild",
+      "title": "Neon Dynasty 启动补强评估",
+      "text": "近期表现令管理层担忧。Neon Dynasty 开始评估阵容缺口，下个转会窗将更积极地寻找合适人选。"
+    },
+    {
+      "round": 148,
+      "kind": "core",
+      "title": "星锻战队 确定建队核心",
+      "text": "星锻战队 准备围绕 Brekko 组建下赛季阵容。其他位置的选手开始重新考虑去留。"
+    },
+    {
+      "round": 484,
+      "kind": "rebuild",
+      "title": "草原泰坦 启动补强评估",
+      "text": "近期表现令管理层担忧。草原泰坦 开始评估阵容缺口，下个转会窗将更积极地寻找合适人选。"
+    }
+  ],
+  "epilogueSource": "ai",
+  "actions": {
+    "career": 80,
+    "apply-club": 1,
+    "signup": 89,
+    "action": 1926,
+    "end-action-phase": 911,
+    "choice": 1912,
+    "team-response": 1,
+    "development": 30,
+    "team-practice": 1,
+    "investment": 8
+  },
+  "joins": [
+    {
+      "r": 6,
+      "team": "校队",
+      "tier": "youth"
+    },
+    {
+      "r": 51,
+      "team": "远洋之触",
+      "tier": "semi-pro"
+    },
+    {
+      "r": 163,
+      "team": "Phantom Esports",
+      "tier": "pro"
+    }
+  ],
+  "years": [
+    {
+      "r": 48,
+      "age": 17,
+      "team": "校队",
+      "tier": "youth",
+      "matches": 6,
+      "champ": 0,
+      "salary": 8,
+      "contract": "standard",
+      "won": {}
+    },
+    {
+      "r": 96,
+      "age": 18,
+      "team": "远洋之触",
+      "tier": "semi-pro",
+      "matches": 22,
+      "champ": 2,
+      "salary": 26,
+      "contract": "standard",
+      "won": {
+        "b": 2
+      }
+    },
+    {
+      "r": 144,
+      "age": 19,
+      "team": "远洋之触",
+      "tier": "semi-pro",
+      "matches": 33,
+      "champ": 2,
+      "salary": 29,
+      "contract": "standard",
+      "won": {
+        "b": 2
+      }
+    },
+    {
+      "r": 192,
+      "age": 20,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 48,
+      "champ": 4,
+      "salary": 51,
+      "contract": "guarantee",
+      "won": {
+        "b": 3,
+        "a": 1
+      }
+    },
+    {
+      "r": 240,
+      "age": 21,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 59,
+      "champ": 5,
+      "salary": 51,
+      "contract": "guarantee",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 1,
+        "s-main": 1,
+        "s": 1
+      }
+    },
+    {
+      "r": 288,
+      "age": 22,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 73,
+      "champ": 7,
+      "salary": 51,
+      "contract": "guarantee",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 3,
+        "s-main": 3,
+        "s": 3
+      }
+    },
+    {
+      "r": 336,
+      "age": 23,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 87,
+      "champ": 7,
+      "salary": 51,
+      "contract": "guarantee",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 3,
+        "s-main": 3,
+        "s": 3
+      }
+    },
+    {
+      "r": 384,
+      "age": 24,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 99,
+      "champ": 8,
+      "salary": 101,
+      "contract": "contender",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 4,
+        "s-main": 4,
+        "s": 4
+      }
+    },
+    {
+      "r": 432,
+      "age": 25,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 112,
+      "champ": 9,
+      "salary": 101,
+      "contract": "contender",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 5,
+        "s-main": 5,
+        "s": 5
+      }
+    },
+    {
+      "r": 480,
+      "age": 26,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 126,
+      "champ": 10,
+      "salary": 101,
+      "contract": "contender",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 6,
+        "s-main": 6,
+        "s": 6
+      }
+    },
+    {
+      "r": 528,
+      "age": 27,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 140,
+      "champ": 11,
+      "salary": 101,
+      "contract": "contender",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 7,
+        "s-main": 7,
+        "s": 7
+      }
+    },
+    {
+      "r": 576,
+      "age": 28,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 155,
+      "champ": 13,
+      "salary": 101,
+      "contract": "contender",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 9,
+        "s-main": 9,
+        "s": 9
+      }
+    },
+    {
+      "r": 624,
+      "age": 29,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 166,
+      "champ": 14,
+      "salary": 101,
+      "contract": "contender",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 10,
+        "s-main": 10,
+        "s": 10
+      }
+    },
+    {
+      "r": 672,
+      "age": 30,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 178,
+      "champ": 15,
+      "salary": 153,
+      "contract": "veteran",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 11,
+        "s-main": 11,
+        "s": 11
+      }
+    },
+    {
+      "r": 720,
+      "age": 31,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 193,
+      "champ": 18,
+      "salary": 153,
+      "contract": "veteran",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 13,
+        "s-main": 13,
+        "s": 14,
+        "major": 1
+      }
+    },
+    {
+      "r": 768,
+      "age": 32,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 206,
+      "champ": 20,
+      "salary": 153,
+      "contract": "veteran",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 14,
+        "s-main": 14,
+        "s": 16,
+        "major": 2
+      }
+    },
+    {
+      "r": 816,
+      "age": 33,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 217,
+      "champ": 22,
+      "salary": 153,
+      "contract": "veteran",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 16,
+        "s-main": 16,
+        "s": 18,
+        "major": 2
+      }
+    },
+    {
+      "r": 864,
+      "age": 34,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 230,
+      "champ": 25,
+      "salary": 153,
+      "contract": "veteran",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 19,
+        "s-main": 19,
+        "s": 21,
+        "major": 2
+      }
+    },
+    {
+      "r": 912,
+      "age": 35,
+      "team": "Phantom Esports",
+      "tier": "top",
+      "matches": 245,
+      "champ": 28,
+      "salary": 153,
+      "contract": "veteran",
+      "won": {
+        "b": 3,
+        "a": 1,
+        "s-class": 22,
+        "s-main": 22,
+        "s": 24,
+        "major": 2
+      }
+    }
+  ],
+  "rivalryFeedback": [
+    {
+      "r": 273,
+      "match": "FISSURE Playground #11 · 决赛 · BO3 结果",
+      "note": "Phantom Esports 与 天顶传承 再次交手，失利后旧事重提，压力 +2。"
+    },
+    {
+      "r": 293,
+      "match": "PGL Stockholm Major 2031 · 八强赛 · BO3 结果",
+      "note": "Phantom Esports 与 天顶传承 再次交手，赢下重逢之战，压力 -3。"
+    },
+    {
+      "r": 295,
+      "match": "PGL Stockholm Major 2031 · 半决赛 · BO3 结果",
+      "note": "Phantom Esports 与 东波电竞 再次交手，失利后旧事重提，压力 +2。"
+    },
+    {
+      "r": 306,
+      "match": "IEM Dallas Major 2032 · 淘汰赛 · BO3 结果",
+      "note": "Phantom Esports 与 东波电竞 再次交手，失利后旧事重提，压力 +2。"
+    },
+    {
+      "r": 317,
+      "match": "FISSURE Playground #13 · 小组赛 · BO3 结果",
+      "note": "Phantom Esports 与 东波电竞 再次交手，赢下重逢之战。"
+    },
+    {
+      "r": 319,
+      "match": "FISSURE Playground #13 · 半决赛 · BO3 结果",
+      "note": "Phantom Esports 与 天顶传承 再次交手，赢下重逢之战，压力 -3。"
+    }
+  ],
+  "stories": [
+    {
+      "season": 4,
+      "kind": "academy-rejection",
+      "playerId": "club-mars-esports:transfer-prospect-1-1wz9wy",
+      "playerName": "大禾",
+      "text": "火星电竞 选择 南远 首发。青训选手 大禾 在 Support 位置没有等到机会，将另寻下家。"
+    },
+    {
+      "season": 5,
+      "kind": "signing",
+      "playerId": "club-mars-esports:transfer-prospect-1-1wz9wy",
+      "playerName": "大禾",
+      "text": "大禾 在青训落选后以自由身加盟草原青训，接替 Bilen 担任 Support。"
+    },
+    {
+      "season": 7,
+      "kind": "breakthrough",
+      "playerId": "club-mars-esports:transfer-prospect-1-1wz9wy",
+      "playerName": "大禾",
+      "text": "离开火星电竞后，大禾 在草原青训赢得首发，上季成为 Weekend Rookie Clash Hangzhou 2031 胜方 MVP。"
+    },
+    {
+      "season": 7,
+      "kind": "breakthrough",
+      "playerId": "club-sea-academy:starter-5",
+      "playerName": "Hasen",
+      "text": "离开海峡青训后，Hasen 在区域青训赢得首发，上季成为 Open Cup North America #13 胜方 MVP。"
+    },
+    {
+      "season": 7,
+      "kind": "academy-rejection",
+      "playerId": "club-steppe-titan:transfer-prospect-4-15d2rnd",
+      "playerName": "Nurul",
+      "text": "草原泰坦 选择 Oren 首发。青训选手 Nurul 在 Support 位置没有等到机会，将另寻下家。"
+    },
+    {
+      "season": 8,
+      "kind": "signing",
+      "playerId": "club-steppe-titan:transfer-prospect-4-15d2rnd",
+      "playerName": "Nurul",
+      "text": "Nurul 在青训落选后以自由身加盟巴西黎明，接替 Marto 担任 Support。"
+    },
+    {
+      "season": 11,
+      "kind": "dissolution",
+      "playerId": "club-south-surge:transfer-prospect-3-17cergf",
+      "playerName": "Fernho",
+      "text": "南潮战队 解散后，Fernho 成为自由选手。"
+    },
+    {
+      "season": 12,
+      "kind": "signing",
+      "playerId": "club-south-surge:transfer-prospect-3-17cergf",
+      "playerName": "Fernho",
+      "text": "Fernho 离队后以自由身加盟海峡青训，接替 Junko 担任 Entry。"
+    },
+    {
+      "season": 13,
+      "kind": "injury-retirement",
+      "playerId": "club-south-surge:transfer-prospect-3-17cergf",
+      "playerName": "Fernho",
+      "text": "27 岁的 Fernho 因长期伤病提前结束职业生涯。海峡青训 提拔 Minsei 接任 Entry。"
+    },
+    {
+      "season": 14,
+      "kind": "departure",
+      "playerId": "club-mars-esports:transfer-prospect-1-1wz9wy",
+      "playerName": "大禾",
+      "text": "大禾 拒绝与草原青训续约，双方未能谈拢续约薪资。Nuree 接任 Support。"
+    },
+    {
+      "season": 14,
+      "kind": "release",
+      "playerId": "club-sea-academy:starter-5",
+      "playerName": "Hasen",
+      "text": "极地浪潮 调整了 IGL 位置，Hasen 离队寻找新的首发机会。"
+    },
+    {
+      "season": 15,
+      "kind": "signing",
+      "playerId": "club-mars-esports:transfer-prospect-1-1wz9wy",
+      "playerName": "大禾",
+      "text": "大禾 离队后以自由身加盟沙漠小队，接替 Saji 担任 Support。"
+    },
+    {
+      "season": 15,
+      "kind": "signing",
+      "playerId": "club-sea-academy:starter-5",
+      "playerName": "Hasen",
+      "text": "Hasen 离队后以自由身加盟本地狼队，接替 安宁 担任 IGL。"
+    },
+    {
+      "season": 17,
+      "kind": "breakthrough",
+      "playerId": "club-mars-esports:transfer-prospect-1-1wz9wy",
+      "playerName": "大禾",
+      "text": "离开草原青训后，大禾 在沙漠小队赢得首发，上季成为 Faceit Proving Series MENA 胜方 MVP。"
+    },
+    {
+      "season": 17,
+      "kind": "injury",
+      "playerId": "club-sea-academy:starter-5",
+      "playerName": "Hasen",
+      "text": "本地狼队 的 Hasen 因腕伤缩减训练量，对抗和体能下滑，本季以恢复为主。"
+    },
+    {
+      "season": 18,
+      "kind": "injury-retirement",
+      "playerId": "club-sea-academy:starter-5",
+      "playerName": "Hasen",
+      "text": "35 岁的 Hasen 因长期伤病提前结束职业生涯。本地狼队 提拔 星鹿 接任 IGL。"
+    }
+  ],
+  "majorWinners": {
+    "海洋精英": 5,
+    "极地浪潮": 3,
+    "Phantom Esports": 2,
+    "山岗守卫": 3,
+    "北灯战队": 1,
+    "裂隙学院": 4,
+    "沙暴电竞": 3,
+    "校队": 1,
+    "北境小队": 1,
+    "东波电竞": 2,
+    "火星电竞": 1,
+    "Sovereign": 2,
+    "流星主队": 2,
+    "Neon Dynasty": 4,
+    "天顶传承": 2,
+    "新星泰坦": 1
+  }
+}

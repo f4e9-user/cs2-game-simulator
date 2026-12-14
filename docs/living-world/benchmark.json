@@ -1,0 +1,83 @@
+{
+  "worlds": 12,
+  "seasons": 16,
+  "clubs": 45,
+  "events": 10908,
+  "majors": 372,
+  "majorWinsByTier": {
+    "youth": 0,
+    "semi-pro": 2,
+    "pro": 30,
+    "top": 340
+  },
+  "differentMajorWinners": [
+    12,
+    10,
+    11,
+    15,
+    14,
+    15,
+    12,
+    17,
+    13,
+    10,
+    12,
+    15
+  ],
+  "tierMin": [
+    9,
+    13,
+    13,
+    10
+  ],
+  "tierMax": [
+    9,
+    13,
+    13,
+    10
+  ],
+  "idleClubSeasons": 0,
+  "newTopTeams": 109,
+  "initialYouthReachingTop": 10,
+  "movements": 1466,
+  "transfers": 515,
+  "outsideTransfers": 515,
+  "distinctGraduates": 1499,
+  "graduatesBy19": 908,
+  "academyIntake": 5715,
+  "earlyStandouts": 3,
+  "earlyStandoutsStarting": 3,
+  "earlyStandoutsWithMvp": 2,
+  "examples": [
+    {
+      "seed": 109,
+      "season": 3,
+      "name": "Mauxito",
+      "role": "Support",
+      "age": 19,
+      "club": "南潮战队",
+      "firstMvp": "y4-b-main-01"
+    },
+    {
+      "seed": 109,
+      "season": 15,
+      "name": "小山",
+      "role": "Entry",
+      "age": 19,
+      "club": "华光电竞"
+    },
+    {
+      "seed": 115,
+      "season": 3,
+      "name": "Yian",
+      "role": "Support",
+      "age": 19,
+      "club": "沙漠小队",
+      "firstMvp": "y3-a-07"
+    }
+  ],
+  "youngTransfers": 127,
+  "graduateTransfers": 117,
+  "graduatesWinningMajors": 163,
+  "graduatesNamedMajorMvp": 28
+}

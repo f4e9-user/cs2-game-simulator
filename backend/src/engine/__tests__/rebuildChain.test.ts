@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { pickEvent } from '../events.js';
 import { applyChoice, createSession, initPlayer } from '../gameEngine.js';
 
-function session(rebuildPressure = 80, clubId = 'club-meteor-prime') {
+function session(rebuildPressure = 80, clubId = 'club-gilded-kite') {
   const player = initPlayer({
     name: 'RebuildTester',
     traitIds: ['aim-god', 'tactical-mind', 'ice-cold'],
@@ -15,8 +15,8 @@ function session(rebuildPressure = 80, clubId = 'club-meteor-prime') {
     teamTrust: 45,
     team: {
       clubId,
-      name: 'Meteor Prime',
-      tag: 'MTP',
+      name: 'Gilded Kite',
+      tag: 'GKT',
       region: '欧洲',
       tier: 'top',
       monthlySalary: 100,
@@ -39,7 +39,7 @@ describe('rebuild chain', () => {
 
   it('uses a lower rebuild trigger threshold for capital projects only', () => {
     const capitalEvent = pickEvent({
-      player: session(70, 'club-meteor-prime').player,
+      player: session(70, 'club-gilded-kite').player,
       recentEventIds: [],
       rng: () => 0.99,
     });

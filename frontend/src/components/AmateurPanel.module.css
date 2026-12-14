@@ -1,0 +1,121 @@
+.panel,
+.dialog {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.dialog {
+  width: min(600px, calc(100% - 24px));
+  max-width: none;
+  max-height: 90dvh;
+  margin: auto;
+  padding: 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overscroll-behavior: contain;
+}
+
+.dialog::backdrop { background: rgb(4 6 11 / 78%); }
+.dialog > .line { margin-bottom: 12px; }
+
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  container-type: inline-size;
+  width: 100%;
+}
+
+.panel h3 { font-size: 17px; margin: 0; }
+.panel p { margin: 0; color: var(--fg-1); }
+.panel small { font-size: 12px; color: var(--muted); }
+.panel summary { cursor: pointer; color: var(--fg-2); }
+.panel details p { padding-top: 6px; font-size: 12px; }
+.panel .warning { color: var(--gold); }
+.panel .paid { color: var(--green); }
+.panel button { min-height: 34px; }
+.panel button:disabled { cursor: not-allowed; opacity: .55; }
+
+.line, .roster > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.line { flex-wrap: wrap; justify-content: space-between; }
+.line > span { flex: 1 1 120px; }
+.roster > div { border-bottom: 1px solid var(--border-soft); padding: 6px 0; }
+.roster > div > span:first-child { flex: 0 0 54px; color: var(--fg-2); }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--row);
+  border-radius: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+}
+.card > button { margin-top: auto; }
+
+.fields, .funding, .choices, .pick {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fields { grid-template-columns: minmax(0, 1fr) 110px; }
+.fields label { display: grid; gap: 4px; color: var(--fg-1); }
+.fields input, .fields select, .choices button {
+  min-width: 0;
+  width: 100%;
+  background: var(--row);
+  color: var(--text);
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  padding: 7px 9px;
+  font-size: 13px;
+}
+.choices button[aria-pressed="true"] { border-color: var(--brand); background: var(--accent-glow); }
+.choices button:hover { border-color: var(--brand); }
+.pick { grid-template-columns: 54px minmax(0, 1fr); align-items: center; }
+.pick > span { color: var(--fg-1); }
+.member { display: grid; gap: 2px; text-align: left; }
+.member small {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  column-gap: 9px;
+  color: var(--fg-1);
+  font-size: 11px;
+}
+.member small span { white-space: nowrap; }
+
+@container (max-width: 460px) {
+  .member small { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pick { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .pick .choices button { padding: 6px; }
+  .funding { grid-template-columns: minmax(0, 1fr); }
+  .card { padding: 10px; }
+  .line > button { flex-grow: 1; }
+}
+
+.life { font-size: 11px; color: var(--muted); }
+.decision {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--row);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--gold);
+  border-radius: 10px;
+}
+.decision > .line:first-child { color: var(--gold); }
+.decision .choices button { padding: 8px; }
+@container (max-width: 340px) {
+  .decision .choices { grid-template-columns: minmax(0, 1fr); }
+  .decision .member small { grid-template-columns: repeat(4, max-content); }
+}

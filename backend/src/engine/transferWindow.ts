@@ -1,4 +1,4 @@
-import { CLUBS } from '../data/clubs.js';
+import { getClub } from '../data/clubs.js';
 import { clubArchetype, clubCapital, clubHeritage } from '../data/clubIdentity.js';
 import type {
   Club,
@@ -9,19 +9,34 @@ import type {
   TransferRumor,
   TransferType,
   WeeklyNewsItem,
+  WorldClubPool,
   WorldPlayer,
 } from '../types.js';
-import { makeRng } from './resolver.js';
-import { clampNumber, hashString } from './utils.js';
-import { calculateClubPower, deriveRosterNeed, ensureWorldClubPool } from './worldClubs.js';
+import { academyClubId, academyParentId } from '../../../shared/clubNames.js';
+import { academyBid, academyGraduate, academyPackage, playerAcademyForm } from './academyTransfers.js';
+import { cleanPoachState, poachCandidate } from './poach.js';
+import { completeSigning, roleStrength, signingTerms } from './playerMarket.js';
+import { seasonStart } from '../../../shared/calendar.js';
+import { WEEKS_PER_YEAR } from './constants.js';
+import { fillAcademy, normalizeWorldPlayer, promoteProspect, scoutScore } from './npcDevelopment.js';
+import { clampNumber } from './utils.js';
+import { clubForSeason, deriveRosterNeed, ensureWorldClubPool, withVrsScore } from './worldClubs.js';
 import { buildWorldTransferNewsItem } from './worldNews.js';
 
-export const TRANSFER_HISTORY_LIMIT = 24;
+// Keep recent windows even when a retirement cohort generates many more
+// academy moves than the three annual discretionary signings.
+export const TRANSFER_HISTORY_LIMIT = 72;
 const TRANSFER_RUMOR_LIMIT = 24;
 const ROLES: TeammateRole[] = ['IGL', 'AWPer', 'Entry', 'Support', 'Lurker'];
 
-function clubById(clubId: string): Club | undefined {
-  return CLUBS.find((club) => club.id === clubId);
+const TIER_RANK = { youth: 0, 'semi-pro': 1, pro: 2, top: 3 };
+
+function establishedStar(player: WorldPlayer): boolean {
+  return player.reputation >= 75 && roleStrength(player) >= 12;
+}
+
+function vacancies(runtime: ClubRuntimeState): TeammateRole[] {
+  return ROLES.filter((role) => !runtime.fullRoster.some(p => p.status === 'starter' && p.role === role));
 }
 
 function transferTypeForBuyer(club: Club, runtime: ClubRuntimeState, neededRoles: TeammateRole[]): TransferType {
@@ -41,20 +56,20 @@ export function scoreTransferDemand(club: Club, runtime: ClubRuntimeState): {
   type: TransferType;
   neededRoles: TeammateRole[];
 } {
-  const need = deriveRosterNeed(runtime);
-  const neededRoles = need.neededRoles;
+  const missing = vacancies(runtime);
+  const neededRoles = [...new Set([...missing, ...deriveRosterNeed(runtime).neededRoles])];
   const averageAge = runtime.fullRoster.length > 0
     ? runtime.fullRoster.reduce((sum, player) => sum + player.age, 0) / runtime.fullRoster.length
     : 24;
-  const hasStar = runtime.fullRoster.some(
-    (player) => player.reputation >= 78 || player.archetype === 'superstar' || player.archetype === 'star-awper',
-  );
+  const hasStar = runtime.fullRoster.some(p => p.status === 'starter' && establishedStar(p));
   const pressure = runtime.rebuildPressure ?? 0;
   const capital = clubCapital(club);
   const heritage = clubHeritage(club);
   const developmentBonus = clubArchetype(club) === 'development-factory' ? 8 : 0;
   const score =
-    neededRoles.length * 16 +
+    Math.min(2, neededRoles.length) * 16 +
+    (missing.length ? 12 : 0) +
+    Math.max(0, -runtime.currentForm) * 0.3 +
     (hasStar ? 0 : 18) +
     Math.max(0, averageAge - 28) * 3 +
     pressure * 0.45 +
@@ -71,120 +86,129 @@ export function scoreTransferDemand(club: Club, runtime: ClubRuntimeState): {
 }
 
 export function scoreDepartureIntent(player: WorldPlayer, runtime: ClubRuntimeState): number {
-  const sellerClub = clubById(runtime.clubId);
+  const sellerClub = getClub(runtime.business?.orgId ?? runtime.clubId);
   const goalFailed = runtime.seasonGoal?.status === 'failed' ? 24 : 0;
-  const strongInWeakTeam = player.reputation >= 75 && runtime.currentForm < 40 ? 18 : 0;
-  const veteranWindow = player.age >= 30 ? 10 + (player.age - 30) * 2 : 0;
-  const prospectStage = player.archetype === 'rookie-prospect' && player.reputation >= 58 ? 10 : 0;
+  const strongInWeakTeam = establishedStar(player) && runtime.currentForm < 0 ? 12 : 0;
+  const veteranWindow = player.age >= 30 ? 5 : 0;
+  const prospectStage = player.age <= 23 && player.reputation >= 50 ? 6 : 0;
   const squeezed = player.status !== 'starter' ? 14 : 0;
   const rebuildAwayFromPlayer =
     runtime.rebuildCorePlayerId && runtime.rebuildCorePlayerId !== player.id ? 12 : 0;
   const scrappyPoachRisk = sellerClub && clubArchetype(sellerClub) === 'scrappy-underdog' && player.reputation >= 70 ? 8 : 0;
-  return goalFailed + strongInWeakTeam + veteranWindow + prospectStage + squeezed + rebuildAwayFromPlayer + scrappyPoachRisk + (runtime.rebuildPressure ?? 0) * 0.22;
-}
-
-function candidateClubIds(session: GameSession): string[] {
-  const pool = session.worldClubs;
-  if (!pool) return [];
-  const ids = new Set<string>([
-    ...pool.activeClubIds,
-    ...pool.relevantClubIds,
-    ...(session.player.team ? [session.player.team.clubId] : []),
-  ]);
-  const topByVrs = Object.values(pool.runtimeByClubId)
-    .sort((a, b) => (b.vrsScore || calculateClubPower(b)) - (a.vrsScore || calculateClubPower(a)))
-    .slice(0, 6)
-    .map((runtime) => runtime.clubId);
-  for (const id of topByVrs) ids.add(id);
-  const highVrsIds = new Set(topByVrs);
-  for (const id of pool.staticClubIds) {
-    if (!highVrsIds.has(id) && !pool.activeClubIds.includes(id) && !pool.relevantClubIds.includes(id) && session.player.team?.clubId !== id) {
-      ids.delete(id);
-    }
-  }
-  return [...ids].filter((id) => Boolean(pool.runtimeByClubId[id] && clubById(id)));
+  const contract = player.market;
+  const ambition = !contract ? 0 : contract.ambition === '忠诚' ? -6 :
+    contract.ambition === '争冠' && runtime.currentForm < 0 ? 8 :
+    contract.ambition === '薪资' && contract.askingSalary > contract.salary ? 10 :
+    contract.ambition === '首发' && squeezed ? 6 : 0;
+  return ambition + goalFailed + strongInWeakTeam + veteranWindow + prospectStage + squeezed + rebuildAwayFromPlayer + scrappyPoachRisk + (runtime.rebuildPressure ?? 0) * 0.22;
 }
 
 function pickBestSeller(
-  buyerId: string,
-  runtimes: Record<string, ClubRuntimeState>,
-  candidateIds: string[],
+  buyer: ClubRuntimeState,
+  buyerClub: Club,
+  session: GameSession,
+  season: number,
+  sellers: ClubRuntimeState[],
   preferredRoles: TeammateRole[],
+  standouts: ReadonlySet<string>,
 ): { seller: ClubRuntimeState; player: WorldPlayer } | null {
-  const buyerClub = clubById(buyerId);
+  const missing = vacancies(buyer);
+  const identity = clubArchetype(buyerClub);
   let best: { seller: ClubRuntimeState; player: WorldPlayer; score: number } | null = null;
-  for (const clubId of candidateIds) {
-    if (clubId === buyerId) continue;
-    const runtime = runtimes[clubId];
-    if (!runtime) continue;
-    for (const player of runtime.fullRoster) {
-      if (player.status !== 'starter') continue;
-      const roleFit = preferredRoles.length === 0 || preferredRoles.includes(player.role) ? 18 : 0;
-      const regionalFit = buyerClub && clubArchetype(buyerClub) === 'regional-pride'
-        ? player.region === buyerClub.region ? 8 : -2
+  for (const seller of sellers) {
+    if (seller.clubId === buyer.clubId || academyParentId(seller.clubId) === buyer.clubId ||
+        academyParentId(buyer.clubId) === seller.clubId) continue;
+    const step = TIER_RANK[buyer.tier] - TIER_RANK[seller.tier];
+    // A healthy higher-division starter has no reason to sign for a lower division.
+    if (step < 0 || step > 2) continue;
+    // A higher-ranked club in the same division can also be a step up.
+    const betterRanking = buyer.vrsScore - seller.vrsScore >= 20;
+    const results = seller.recentResults.filter(result => result.round > seasonStart(season - 1, seller) &&
+      result.round <= seasonStart(season, seller) && (result.result === 'win' || result.result === 'deep-run'));
+    for (const player of seller.fullRoster) {
+      if (player.status !== 'starter' || player.id === seller.rebuildCorePlayerId ||
+          player.market?.injury || (player.market?.joinedSeason ?? -1) >= season - 1) continue;
+      if (seller.clubId === session.player.team?.clubId &&
+        !session.player.roster?.some(tm => tm.id === player.id)) continue;
+      if (missing.length && !missing.includes(player.role)) continue;
+      const incumbent = buyer.fullRoster.find(p => p.role === player.role && p.status === 'starter');
+      if (incumbent && incumbent.id === buyer.rebuildCorePlayerId) continue;
+      const strength = roleStrength(player);
+      const threshold = incumbent ? roleStrength(incumbent) + 1.5 : 5 + TIER_RANK[buyer.tier] * 2;
+      if (strength < threshold || !signingTerms(player, buyer, season)) continue;
+      const intent = scoreDepartureIntent(player, seller);
+      if (!step && !betterRanking && !missing.length && intent < 8) continue;
+      const seenInPlayoffs = results.some(result => result.round > player.joinedRound);
+      const standout = standouts.has(player.id);
+      if (step > 1 && (!(seenInPlayoffs || standout) || strength < 12)) continue;
+      const normalized = normalizeWorldPlayer(player);
+      const { experience, mentality } = normalized.stats;
+      const regionalFit = identity === 'regional-pride' && player.region === buyerClub.region ? 8 : 0;
+      const veteranFit = identity === 'legacy-giant' || identity === 'fallen-legacy'
+        ? Math.max(0, experience - 12) * 1.4 + Math.max(0, mentality - 12) * 1.1
         : 0;
-      const legacyFit = buyerClub && clubArchetype(buyerClub) === 'legacy-giant'
-        ? Math.max(0, player.stats.experience - 60) * 0.28 + Math.max(0, player.stats.mentality - 60) * 0.22
-        : 0;
-      const fallenLegacyFit = buyerClub && clubArchetype(buyerClub) === 'fallen-legacy'
-        ? Math.max(0, player.age - 27) * 2.5 +
-          Math.max(0, player.stats.experience - 60) * 0.32 +
-          Math.max(0, player.stats.mentality - 60) * 0.28
-        : 0;
-      const score = scoreDepartureIntent(player, runtime) + player.reputation * 0.45 + roleFit + regionalFit + legacyFit + fallenLegacyFit;
-      if (!best || score > best.score) best = { seller: runtime, player, score };
+      // A less famous starter can earn a move through observed form and a
+      // strong season. Interest alone cannot turn a weak player into a star.
+      const rising = player.age <= 23 && seenInPlayoffs && (player.growthSpent ?? 0) >= 4;
+      const score = strength + scoutScore(normalized, season, seller) * 2 + player.reputation * 0.14 +
+        Math.min(15, intent * 0.5) + (preferredRoles.includes(player.role) ? 7 : 0) +
+        (step ? 4 : 0) + (seenInPlayoffs ? 5 : 0) + (rising ? 5 : 0) +
+        (standout ? 8 : 0) + regionalFit + veteranFit;
+      if (!best || score > best.score) best = { seller, player, score };
     }
   }
-  if (!best || best.score < 55) return null;
+  if (!best || best.score < 50) return null;
   return { seller: best.seller, player: best.player };
 }
 
-function mintWorldPlayer(clubId: string, role: TeammateRole, season: number, index: number): WorldPlayer {
-  const rng = makeRng(hashString(`transfer-mint:${clubId}:${season}:${role}:${index}`));
-  return {
-    id: `${clubId}:transfer-prospect-${season}-${role.toLowerCase()}-${index}`,
-    name: `Prospect ${role} ${index}`,
-    region: clubById(clubId)?.region ?? '国际',
-    age: 18 + Math.floor(rng() * 4),
-    clubId,
-    role,
-    status: 'starter',
-    archetype: 'rookie-prospect',
-    stats: {
-      agility: 52 + Math.floor(rng() * 18),
-      constitution: 50 + Math.floor(rng() * 16),
-      intelligence: 45 + Math.floor(rng() * 18),
-      mentality: 42 + Math.floor(rng() * 18),
-      experience: 28 + Math.floor(rng() * 14),
-    },
-    form: 0,
-    reputation: 38 + Math.floor(rng() * 15),
-    traits: ['prospect'],
-    personality: 'supportive',
-    joinedRound: season * 48,
-    internalChemistry: 45 + Math.floor(rng() * 15),
-  };
+export function normalizeTransferRoster(runtime: ClubRuntimeState, season: number, worldId = runtime.clubId): ClubRuntimeState {
+  // Callers prepend the incoming starter. Keep the first player in each role,
+  // even when a six-person list has the only IGL or Support at the very end.
+  const fullRoster: WorldPlayer[] = [];
+  const surplus: WorldPlayer[] = [];
+  for (const player of runtime.fullRoster) {
+    if (fullRoster.some(p => p.id === player.id) || surplus.some(p => p.id === player.id)) continue;
+    const target = fullRoster.some(p => p.role === player.role) ? surplus : fullRoster;
+    target.push({ ...normalizeWorldPlayer(player), clubId: runtime.clubId, status: 'starter' });
+  }
+  // Older windows could leave two players at one position and no one at
+  // another. Let the extra player cover the best fit without changing skills.
+  for (const player of surplus) {
+    if (fullRoster.length === 5) break;
+    const choices = ROLES.filter(role => !fullRoster.some(p => p.role === role));
+    const role = choices.sort((a, b) => roleStrength({ ...player, role: b }) - roleStrength({ ...player, role: a }))[0]!;
+    fullRoster.push({ ...player, role });
+  }
+  let academy = runtime.academy?.filter(p => !fullRoster.some(member => member.id === p.id));
+  while (fullRoster.length < 5) {
+    const missingRole = ROLES.find((role) => !fullRoster.some((player) => player.role === role))!;
+    const promoted = promoteProspect({ ...runtime, fullRoster, academy }, worldId, season, missingRole);
+    fullRoster.push(promoted.prospect);
+    academy = promoted.academy;
+  }
+  const playerIds = fullRoster.map((player) => player.id);
+  return withVrsScore(fillAcademy({
+    ...runtime, fullRoster, academy, playerIds,
+    rebuildCorePlayerId: playerIds.includes(runtime.rebuildCorePlayerId ?? '') ? runtime.rebuildCorePlayerId : undefined,
+  }, worldId, season));
 }
 
-export function normalizeTransferRoster(runtime: ClubRuntimeState, season: number): ClubRuntimeState {
-  const roster = runtime.fullRoster.map((player) => ({ ...player, clubId: runtime.clubId }));
-  let nextRoster = roster;
-  for (const role of ROLES) {
-    if (nextRoster.length >= 5) break;
-    if (!nextRoster.some((player) => player.role === role)) {
-      nextRoster = [...nextRoster, mintWorldPlayer(runtime.clubId, role, season, nextRoster.length + 1)];
-    }
-  }
-  while (nextRoster.length < 5) {
-    const role = ROLES[nextRoster.length % ROLES.length]!;
-    nextRoster = [...nextRoster, mintWorldPlayer(runtime.clubId, role, season, nextRoster.length + 1)];
-  }
-  nextRoster = nextRoster.slice(0, 5).map((player) => ({ ...player, status: 'starter' as const }));
-  return {
-    ...runtime,
-    fullRoster: nextRoster,
-    playerIds: nextRoster.map((player) => player.id),
-  };
+function lineupRecords(
+  signing: TransferRecord, previous: ClubRuntimeState, next: ClubRuntimeState, incoming: WorldPlayer,
+): TransferRecord[] {
+  const benched = previous.fullRoster.find(p => !next.fullRoster.some(member => member.id === p.id));
+  if (!benched) return [signing];
+  const move = signing.type === 'prospect-promotion' ? '升入一队' : '加盟';
+  return [signing, {
+    id: `${signing.season}-${benched.id}-benched-by-${next.clubId}`,
+    ...(signing.groupId && { groupId: signing.groupId }),
+    season: signing.season,
+    playerId: benched.id,
+    fromClubId: next.clubId,
+    toClubId: next.clubId,
+    type: 'benching',
+    summary: `${benched.name} 因 ${incoming.name} ${move}让出首发位置`,
+  }];
 }
 
 function addPendingStoryFlag(runtime: ClubRuntimeState, flag: string): ClubRuntimeState {
@@ -200,82 +224,175 @@ function maybeSurfacePlayerAttention(
   session: GameSession,
   season: number,
   buyerCandidates: Array<{ clubId: string; club: Club; runtime: ClubRuntimeState; demand: { score: number; type: TransferType; neededRoles: TeammateRole[] } }>,
+  previous?: WorldClubPool,
 ): { player: GameSession['player']; rumors: TransferRumor[] } {
   const player = session.player;
   if (!player.team || player.pendingOffer || player.forceNextEvent || player.tags.includes('poach-cd')) {
     return { player, rumors: [] };
   }
-  if ((player.fame ?? 0) < 35) return { player, rumors: [] };
-
-  const tierOrder = ['youth', 'semi-pro', 'pro', 'top'];
-  const currentTierIndex = tierOrder.indexOf(player.team.tier);
-  const candidate = buyerCandidates.find((entry) => (
-    entry.clubId !== player.team?.clubId &&
-    entry.demand.score >= 55 &&
-    (
-      tierOrder.indexOf(entry.club.tier) > currentTierIndex ||
-      clubCapital(entry.club) >= 80 ||
-      clubHeritage(entry.club) >= 80
-    )
-  ));
+  const interested = buyerCandidates.filter(entry => entry.demand.score >= 55);
+  const home = session.worldClubs?.runtimeByClubId[player.team.clubId];
+  const form = previous && home && player.age <= 23 ? playerAcademyForm(previous, home) : undefined;
+  const linkedId = form && academyParentId(player.team.clubId);
+  const firstTeam = linkedId && buyerCandidates.find(entry => entry.clubId === linkedId);
+  const introduction = firstTeam ? poachCandidate(player, session, firstTeam.club, true) : null;
+  if (!introduction && (player.fame ?? 0) < 35) return { player, rumors: [] };
+  const candidate = introduction ?? interested
+    .filter(entry => entry.clubId !== academyParentId(player.team!.clubId))
+    .map(entry => poachCandidate(player, session, entry.club, true)).find(Boolean);
   if (!candidate) return { player, rumors: [] };
 
   return {
     player: {
       ...player,
       forceNextEvent: 'chain-rival-poach',
-      tags: player.tags.includes('promote-eligible') ? player.tags : [...player.tags, 'promote-eligible'],
     },
     rumors: [{
-      id: `rumor-player-attention-${season}-${candidate.clubId}`,
+      id: `rumor-player-attention-${season}-${candidate.id}`,
       season,
       playerId: 'player',
       fromClubId: player.team.clubId,
-      toClubId: candidate.clubId,
+      toClubId: candidate.id,
       type: 'poach',
       credibility: 'medium',
-      reason: `${candidate.club.name} 正在关注你的表现，可能很快发出挖角邀约`,
+      reason: introduction && form
+        ? `${player.team.name} 的教练向一队推荐了你。你上季在 ${form.matches} 场系列赛中打出 ${form.rating.toFixed(2)} 的平均 Rating，${candidate.name} 想和你聊聊升入一队的安排。`
+        : `${candidate.name} 正在关注你的表现，可能很快发出挖角邀约。`,
       resolved: false,
     }],
   };
 }
 
-export function runTransferWindow(session: GameSession, season: number): GameSession {
-  const ensured = ensureWorldClubPool(session);
+export function runTransferWindow(session: GameSession, season: number, previous?: WorldClubPool): GameSession {
+  const ensured = cleanPoachState(ensureWorldClubPool(session));
   const pool = ensured.worldClubs;
   if (!pool) return ensured;
 
-  const ids = candidateClubIds(ensured);
-  if (ids.length < 2) return ensured;
-
-  let runtimeByClubId = { ...pool.runtimeByClubId };
-  const buyerCandidates = ids
-    .map((clubId) => {
-      const club = clubById(clubId)!;
-      const runtime = runtimeByClubId[clubId]!;
-      const demand = scoreTransferDemand(club, runtime);
-      return { clubId, club, runtime, demand };
-    })
-    .filter((entry) => entry.demand.score >= 45)
-    .sort((a, b) => b.demand.score - a.demand.score);
-
-  const maxTransfers = Math.max(1, Math.min(3, Math.ceil(ids.length * 0.3)));
+  const windowKey = `transfer:${season}`;
+  if (pool.processedTickKeysByClubId?.__transfer?.includes(windowKey)) return ensured;
+  // The three lists describe what the player can see. The market itself uses
+  // every registered roster, ordered independently of the player's opponents.
+  const ids = [...new Set([
+    ...pool.activeClubIds, ...pool.relevantClubIds, ...pool.staticClubIds,
+    ...(ensured.player.team ? [ensured.player.team.clubId] : []),
+  ])].sort();
+  const standouts = new Set<string>();
+  for (const snapshot of pool.tournamentSnapshots ?? []) {
+    const star = snapshot.standout;
+    if (snapshot.resultYear === season - 1 && star?.clubId === snapshot.championClubId &&
+      pool.runtimeByClubId[star.clubId]?.fullRoster.some(p => p.id === star.id)) standouts.add(star.id);
+  }
+  const runtimeByClubId = { ...pool.runtimeByClubId };
+  const committed = new Set<string>();
+  for (const record of ensured.transferHistory ?? []) {
+    if (record.season < season - 1 || record.type === 'benching') continue;
+    committed.add(record.fromClubId);
+    committed.add(record.toClubId);
+  }
+  const clubs = ids.flatMap(clubId => {
+    const definition = getClub(clubId);
+    const runtime = runtimeByClubId[clubId];
+    // The personalised rivalry slots have no place in the official draw.
+    // A signing must not remove a real starter from the competition pool.
+    if (!definition || definition.isRival || !runtime) return [];
+    // Retirement and the final academy assessment already fill their own
+    // openings. Give that lineup a season together before looking for a buyer.
+    if (season > 1 && runtime.fullRoster.some(p => p.joinedRound >= seasonStart(season, runtime))) {
+      committed.add(clubId);
+    }
+    const club = clubForSeason(definition, ensured);
+    return [{ clubId, club, runtime }];
+  });
+  // Count transactions, not individual reports. A package uses one slot and
+  // reserves both clubs before any other buyer can approach those players.
+  const maxTransfers = Math.min(3, Math.ceil(clubs.length * 0.3));
+  let transfers = 0;
   const records: TransferRecord[] = [];
   const rumors: TransferRumor[] = [];
   const news: WeeklyNewsItem[] = [];
-  const movedPlayerIds = new Set<string>();
-  let nextPlayer = ensured.player;
-  const playerAttention = maybeSurfacePlayerAttention(ensured, season, buyerCandidates);
-  nextPlayer = playerAttention.player;
+  const prior = previous?.season === season - 1 ? previous : undefined;
+  const available = (id: string) => !committed.has(id) && id !== ensured.player.team?.clubId &&
+    id !== ensured.player.pendingDeparture?.destClubId && id !== ensured.player.pendingOffer?.clubId &&
+    id !== ensured.player.pendingApplication?.clubId;
+  const deal = prior && academyPackage(prior, clubs.filter(c => available(c.clubId)).map(c => c.runtime));
+  if (deal) {
+    const { seller, buyer, members, titles } = deal;
+    const from = clubs.find(c => c.clubId === seller.clubId)!.club;
+    const to = clubs.find(c => c.clubId === buyer.clubId)!.club;
+    const groupId = `academy-package:${season}:${from.id}:${to.id}`;
+    const summary = `${to.name} 整队签下${from.name}的五名首发。${members.map(p => p.name).join('、')} 上季共同拿到 ${titles} 冠，${from.name} 将组建新一届青训阵容。`;
+    const signing: TransferRecord = {
+      id: groupId, season, groupId, playerId: members[0]!.id,
+      type: 'rebuild-swap', fromClubId: from.id, toClubId: to.id, summary,
+    };
+    records.push(signing, ...members.slice(1).map(p => ({
+      ...signing, id: `${groupId}:${p.id}`, playerId: p.id, summary: `${p.name} 随青训阵容加盟${to.name}。`,
+    })));
+    for (const old of buyer.fullRoster) {
+      records.push({
+        id: `${groupId}:out:${old.id}`, groupId, season, playerId: old.id,
+        type: 'benching', fromClubId: to.id, toClubId: to.id,
+        summary: `${to.name} 重组阵容，${old.name} 让出 ${old.role} 首发位置。`,
+      });
+    }
+    // The market reconciles all displaced starters against the prior season.
+    // The seller promotes its two signed reserves first and trials fill any
+    // uncovered roles. A bought lineup retains the chemistry it earned.
+    runtimeByClubId[from.id] = normalizeTransferRoster({
+      ...seller, fullRoster: [], rosterStability: 35, internalChemistry: 40, currentForm: 0,
+    }, season, ensured.id);
+    runtimeByClubId[to.id] = normalizeTransferRoster({
+      ...buyer, fullRoster: members, rebuildPressure: 0, rosterStability: seller.rosterStability,
+      internalChemistry: seller.internalChemistry, currentForm: seller.currentForm,
+    }, season, ensured.id);
+    news.push(buildWorldTransferNewsItem(signing, members[0], to, from));
+    committed.add(from.id);
+    committed.add(to.id);
+    transfers++;
+  }
+  const buyerCandidates = clubs
+    .filter(({ clubId }) => !committed.has(clubId))
+    .map(entry => {
+      const demand = scoreTransferDemand(entry.club, entry.runtime);
+      const academyId = academyClubId(entry.clubId);
+      const partner = academyId && available(academyId) ? clubs.find(c => c.clubId === academyId)?.runtime : undefined;
+      const bid = prior && available(entry.clubId)
+        ? academyBid(prior, entry.runtime, partner)
+        : undefined;
+      return { ...entry, demand, bid };
+    })
+    .filter(entry => entry.bid || entry.demand.score >= 45)
+    .sort((a, b) => Number(!!b.bid) - Number(!!a.bid) || b.demand.score - a.demand.score);
+  const playerAttention = maybeSurfacePlayerAttention(ensured, season, buyerCandidates, prior);
+  let nextPlayer = playerAttention.player;
   rumors.push(...playerAttention.rumors);
+  for (const bid of playerAttention.rumors) committed.add(bid.toClubId);
 
   for (const buyer of buyerCandidates) {
-    if (records.length >= maxTransfers) break;
-    const currentBuyerRuntime = runtimeByClubId[buyer.clubId]!;
-    const currentDemand = scoreTransferDemand(buyer.club, currentBuyerRuntime);
-    if (currentDemand.type === 'prospect-promotion' && ensured.player.team?.clubId !== buyer.clubId) {
-      const role = currentDemand.neededRoles[0] ?? ROLES.find((candidate) => !currentBuyerRuntime.fullRoster.some((player) => player.role === candidate)) ?? 'Entry';
-      const prospect = mintWorldPlayer(buyer.clubId, role, season, currentBuyerRuntime.fullRoster.length + 1);
+    if (transfers >= maxTransfers) break;
+    if (committed.has(buyer.clubId)) continue;
+    const { runtime: currentBuyerRuntime, demand: currentDemand, bid } = buyer;
+    if (bid?.seller && !available(bid.seller.clubId)) continue;
+    const oldest = [...currentBuyerRuntime.fullRoster].sort((a, b) => b.age - a.age)[0];
+    const internalCallUp = bid ? !bid.seller : currentDemand.type === 'prospect-promotion';
+    if (internalCallUp && ensured.player.team?.clubId !== buyer.clubId) {
+      const academy = [...(currentBuyerRuntime.academy ?? [])];
+      const targeted = academy.find((p) => currentDemand.neededRoles.includes(p.role));
+      // A trial gives a current academy member priority at the next window.
+      // Vacancies, veteran replacements and specific needs still take precedence.
+      const trial = ensured.player.director?.decisions.find(d => d.kind === 'academy' && d.clubId === buyer.clubId &&
+        d.round <= ensured.player.round && ensured.player.round - d.round < WEEKS_PER_YEAR);
+      const preferred = trial && academy.find(p => p.id === trial.personId && p.age <= 20 && p.status === 'prospect');
+      const best = targeted ?? preferred ?? academy.sort((a, b) => scoutScore(b, season, currentBuyerRuntime) - scoutScore(a, season, currentBuyerRuntime))[0];
+      const vacancy = ROLES.find((role) => !currentBuyerRuntime.fullRoster.some((player) => player.role === role));
+      const role = bid?.player.role ?? vacancy ?? (oldest && oldest.age >= 34 ? oldest.role : best?.role) ?? currentDemand.neededRoles[0] ?? 'Entry';
+      const outgoing = currentBuyerRuntime.fullRoster.find(p => p.role === role);
+      if (outgoing && outgoing.id === currentBuyerRuntime.rebuildCorePlayerId) continue;
+      const promoted = promoteProspect(currentBuyerRuntime, ensured.id, season, role);
+      const prospect = promoted.prospect;
+      if (bid && prospect.id !== bid.player.id) continue;
+      if (!bid && outgoing && (currentBuyerRuntime.rebuildPressure ?? 0) < 75 &&
+        scoutScore(prospect, season, currentBuyerRuntime) < roleStrength(outgoing) + 1) continue;
       const record: TransferRecord = {
         id: `${season}-${prospect.id}-promotion`,
         season,
@@ -283,19 +400,21 @@ export function runTransferWindow(session: GameSession, season: number): GameSes
         fromClubId: buyer.clubId,
         toClubId: buyer.clubId,
         type: 'prospect-promotion',
-        summary: `青训体系提拔 ${prospect.role} 新人`,
+        ...(bid && { groupId: `${season}-${prospect.id}-promotion` }),
+        summary: bid
+          ? `${buyer.club.name} 的 ${bid.outgoing.name} 上季 Rating 仅为 ${bid.rating.toFixed(2)}，让出首发席位。教练组提拔了 ${prospect.age} 岁的青训选手 ${prospect.name} 接任 ${prospect.role}。`
+          : `青训提拔 ${prospect.age} 岁的 ${prospect.name} 担任 ${prospect.role}`,
       };
       const nextBuyer = normalizeTransferRoster({
         ...currentBuyerRuntime,
-        fullRoster: [prospect, ...currentBuyerRuntime.fullRoster].slice(0, 5),
+        rebuildPressure: Math.floor((currentBuyerRuntime.rebuildPressure ?? 0) / 2),
+        fullRoster: [prospect, ...currentBuyerRuntime.fullRoster.filter((p) => p.id !== outgoing?.id)],
+        academy: promoted.academy,
         rosterStability: clampNumber((currentBuyerRuntime.rosterStability ?? 50) + 2, 0, 100),
         currentForm: clampNumber((currentBuyerRuntime.currentForm ?? 0) + 2, -100, 100),
-      }, season);
-      runtimeByClubId = {
-        ...runtimeByClubId,
-        [buyer.clubId]: nextBuyer,
-      };
-      records.push(record);
+      }, season, ensured.id);
+      runtimeByClubId[buyer.clubId] = nextBuyer;
+      records.push(...lineupRecords(record, currentBuyerRuntime, nextBuyer, prospect));
       rumors.push({
         id: `rumor-${record.id}`,
         season,
@@ -307,35 +426,52 @@ export function runTransferWindow(session: GameSession, season: number): GameSes
         reason: `${buyer.club.name} 准备从青训体系提拔 ${prospect.name}`,
         resolved: true,
       });
-      news.push(buildWorldTransferNewsItem(record, prospect, buyer.club, buyer.club));
-      movedPlayerIds.add(prospect.id);
+      const announcement = buildWorldTransferNewsItem(record, prospect, buyer.club, buyer.club);
+      const lead = bid ? record.summary : `${currentBuyerRuntime.displayName ?? buyer.club.name} 从${record.summary}。`;
+      news.push({ ...announcement, narrative: `${lead}此前的球探报告写道：“${prospect.scoutingNote}”` });
+      committed.add(buyer.clubId);
+      transfers++;
       continue;
     }
-    const picked = pickBestSeller(buyer.clubId, runtimeByClubId, ids, currentDemand.neededRoles);
-    if (!picked || movedPlayerIds.has(picked.player.id)) continue;
-
-    const fromClub = clubById(picked.seller.clubId);
-    if (!fromClub) continue;
+    const sellers = clubs.filter(entry => !committed.has(entry.clubId)).map(entry => entry.runtime);
+    const picked = bid?.seller ? { seller: bid.seller, player: bid.player }
+      : pickBestSeller(currentBuyerRuntime, buyer.club, ensured, season, sellers, currentDemand.neededRoles, standouts);
+    if (!picked) continue;
+    // A call-up changes the player's contract but incurs no external transfer fee.
+    const terms = signingTerms(picked.player, currentBuyerRuntime, season, !!bid?.seller);
+    if (!terms) continue;
+    const fromClub = clubs.find(entry => entry.clubId === picked.seller.clubId)!.club;
+    committed.add(buyer.clubId);
+    committed.add(picked.seller.clubId);
     const toClub = buyer.club;
-    const transferredPlayer: WorldPlayer = {
-      ...picked.player,
-      clubId: buyer.clubId,
-      status: 'starter',
-      joinedRound: ensured.player.round ?? picked.player.joinedRound,
-    };
+    // The draft is immutable. Until a player-side rumour is resolved there is no payment.
+    const incoming = bid?.seller ? academyGraduate(picked.player, season, picked.seller) : picked.player;
+    const transaction = completeSigning(normalizeWorldPlayer(incoming), currentBuyerRuntime,
+      fromClub.name, terms, season, ensured.player.round, picked.seller);
+    const transferredPlayer = transaction.member;
+    let type = currentDemand.type;
+    if ((type === 'star-signing' && !establishedStar(transferredPlayer)) ||
+      (type === 'veteran-pickup' && transferredPlayer.age < 28) || type === 'prospect-promotion') {
+      type = 'role-fix';
+    } else if (type === 'role-fix' && standouts.has(transferredPlayer.id) && establishedStar(transferredPlayer)) {
+      type = 'star-signing';
+    }
     const record: TransferRecord = {
       id: `${season}-${picked.player.id}-to-${buyer.clubId}`,
       season,
       playerId: picked.player.id,
       fromClubId: picked.seller.clubId,
       toClubId: buyer.clubId,
-      type: currentDemand.type,
-      summary: currentDemand.type === 'star-signing'
-        ? '高压补强窗口中的明星签约'
-        : currentDemand.type === 'role-fix'
-          ? `补齐 ${transferredPlayer.role} 位置缺口`
-          : '休赛期阵容调整',
+      type,
+      summary: type === 'star-signing'
+        ? `引进明星 ${transferredPlayer.role}`
+        : `补强 ${transferredPlayer.role} 位置`,
     };
+    if (bid?.seller) {
+      record.groupId = record.id;
+      record.type = 'role-fix';
+      record.summary = `${fromClub.name} 的 ${transferredPlayer.name}（上季 Rating ${bid.partnerRating.toFixed(2)}）升入一队，接替 ${bid.outgoing.name}（${bid.rating.toFixed(2)}）担任 ${transferredPlayer.role}。`;
+    }
     const rumor: TransferRumor = {
       id: `rumor-${record.id}`,
       season,
@@ -344,16 +480,13 @@ export function runTransferWindow(session: GameSession, season: number): GameSes
       toClubId: buyer.clubId,
       type: record.type,
       credibility: 'high',
-      reason: `${toClub.name} 需要补强，${picked.player.name} 离队意愿较高`,
+      reason: `${toClub.name} 正在考察 ${picked.player.name} 的 ${transferredPlayer.role} 表现`,
       resolved: true,
     };
 
     const sellerRuntime = runtimeByClubId[picked.seller.clubId]!;
     if (ensured.player.team?.clubId === picked.seller.clubId) {
-      runtimeByClubId = {
-        ...runtimeByClubId,
-        [picked.seller.clubId]: addPendingStoryFlag(sellerRuntime, 'teammate-poach-pending'),
-      };
+      runtimeByClubId[picked.seller.clubId] = addPendingStoryFlag(sellerRuntime, 'teammate-poach-pending');
       if (!nextPlayer.pendingDeparture && nextPlayer.roster?.some((tm) => tm.id === picked.player.id)) {
         nextPlayer = {
           ...nextPlayer,
@@ -369,7 +502,7 @@ export function runTransferWindow(session: GameSession, season: number): GameSes
             pressure: 72,
             pressureThreshold: 100,
             lastPressureRound: nextPlayer.round ?? 0,
-            reasonTags: ['豪门关注', '转会窗口传闻'],
+            reasonTags: ['强队关注', '转会窗口传闻'],
           },
         };
       }
@@ -379,67 +512,51 @@ export function runTransferWindow(session: GameSession, season: number): GameSes
         resolved: false,
         reason: `${toClub.name} 正在关注你的队友 ${picked.player.name}，管理层还没有做最终决定`,
       });
-      movedPlayerIds.add(picked.player.id);
       continue;
     }
 
     if (ensured.player.team?.clubId === buyer.clubId) {
-      runtimeByClubId = {
-        ...runtimeByClubId,
-        [buyer.clubId]: addPendingStoryFlag(currentBuyerRuntime, 'incoming-signing-pending'),
-      };
+      runtimeByClubId[buyer.clubId] = addPendingStoryFlag(currentBuyerRuntime, 'incoming-signing-pending');
       rumors.push({
         ...rumor,
         id: `rumor-player-team-incoming-${record.id}`,
         resolved: false,
         reason: `${toClub.name} 正在评估新援 ${picked.player.name}，这可能带来位置竞争`,
       });
-      movedPlayerIds.add(picked.player.id);
       continue;
     }
 
     const nextSeller = normalizeTransferRoster({
-      ...sellerRuntime,
+      ...transaction.seller!,
       fullRoster: sellerRuntime.fullRoster.filter((player) => player.id !== picked.player.id),
       rosterStability: clampNumber((sellerRuntime.rosterStability ?? 50) - 4, 0, 100),
       currentForm: clampNumber((sellerRuntime.currentForm ?? 0) - 2, -100, 100),
-    }, season);
-    const benchedPlayer = currentBuyerRuntime.fullRoster.length >= 5
-      ? currentBuyerRuntime.fullRoster[4]
-      : undefined;
-    const buyerWithoutRoleOverflow = currentBuyerRuntime.fullRoster.length >= 5
-      ? currentBuyerRuntime.fullRoster.slice(0, 4)
-      : currentBuyerRuntime.fullRoster;
+    }, season, ensured.id);
     const nextBuyer = normalizeTransferRoster({
-      ...currentBuyerRuntime,
-      fullRoster: [transferredPlayer, ...buyerWithoutRoleOverflow.filter((player) => player.id !== picked.player.id)],
+      ...transaction.buyer,
+      rebuildPressure: Math.floor((currentBuyerRuntime.rebuildPressure ?? 0) / 2),
+      fullRoster: [transferredPlayer, ...currentBuyerRuntime.fullRoster],
       rosterStability: clampNumber((currentBuyerRuntime.rosterStability ?? 50) - 3, 0, 100),
       currentForm: clampNumber((currentBuyerRuntime.currentForm ?? 0) + 5, -100, 100),
-    }, season);
+    }, season, ensured.id);
 
-    runtimeByClubId = {
-      ...runtimeByClubId,
-      [picked.seller.clubId]: nextSeller,
-      [buyer.clubId]: nextBuyer,
-    };
-    movedPlayerIds.add(picked.player.id);
-    records.push(record);
-    if (benchedPlayer) {
-      records.push({
-        id: `${season}-${benchedPlayer.id}-benched-by-${buyer.clubId}`,
-        season,
-        playerId: benchedPlayer.id,
-        fromClubId: buyer.clubId,
-        toClubId: buyer.clubId,
-        type: 'benching',
-        summary: `${benchedPlayer.name} 因 ${transferredPlayer.name} 加盟让出首发位置`,
-      });
-    }
+    runtimeByClubId[picked.seller.clubId] = nextSeller;
+    runtimeByClubId[buyer.clubId] = nextBuyer;
+    transfers++;
+    records.push(...lineupRecords(record, currentBuyerRuntime, nextBuyer, transferredPlayer));
     rumors.push(rumor);
     news.push(buildWorldTransferNewsItem(record, transferredPlayer, toClub, fromClub));
   }
 
-  if (records.length === 0 && rumors.length === 0 && nextPlayer === ensured.player) return ensured;
+  // A previous save can already have a short or duplicate lineup. Do not wait
+  // for a headline transfer, or change the player's managed squad in the background.
+  for (const { clubId } of clubs) {
+    if (clubId === ensured.player.team?.clubId) continue;
+    const runtime = runtimeByClubId[clubId]!;
+    if (runtime.fullRoster.length === 5 && !vacancies(runtime).length &&
+      new Set(runtime.fullRoster.map(p => p.id)).size === 5) continue;
+    runtimeByClubId[clubId] = normalizeTransferRoster(runtime, season, ensured.id);
+  }
 
   return {
     ...ensured,
@@ -449,6 +566,7 @@ export function runTransferWindow(session: GameSession, season: number): GameSes
     weeklyNews: [...(ensured.weeklyNews ?? []), ...news],
     worldClubs: {
       ...pool,
+      processedTickKeysByClubId: { ...pool.processedTickKeysByClubId, __transfer: [windowKey] },
       runtimeByClubId,
     },
   };

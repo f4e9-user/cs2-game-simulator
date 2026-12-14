@@ -50,7 +50,7 @@ export const ACTIONS: ActionDef[] = [
   {
     id: 'action-ranked-grind',
     label: '打天梯',
-    description: '通过实战对局磨练枪法，疲劳换取手感与敏捷成长。',
+    description: '打 5 场积分赛，磨练手感。高分自由选手有机会获得一队试训邀请。',
     apCost: 30,
     eventType: 'ranked',
     check: {
@@ -69,7 +69,7 @@ export const ACTIONS: ActionDef[] = [
       },
     },
     failure: {
-      narrative: '发挥失常，连输几局，情绪开始走低。',
+      narrative: '个人发挥不太稳定，练完还有点上头。',
       stateDelta: {
         fatigue: 14,
         tilt: 1,
@@ -147,7 +147,7 @@ export const ACTIONS: ActionDef[] = [
   {
     id: 'action-rest-day',
     label: '休息一天',
-    description: '轻度放松，恢复体力和压力，但不碰键盘会让手感略微生疏。',
+    description: '缓解疲劳和压力，休息成功还会减轻心态波动，但手感略微生疏。',
     apCost: 30,
     eventType: 'routine',
     check: {
@@ -162,6 +162,7 @@ export const ACTIONS: ActionDef[] = [
         feel: -0.5,
         fatigue: -24,
         stress: -7,
+        tilt: -1,
       },
     },
     failure: {
@@ -183,7 +184,7 @@ export const ACTIONS: ActionDef[] = [
   {
     id: 'action-vacation',
     label: '度假断网',
-    description: '彻底离开电脑，大幅恢复疲劳和压力，但手感会明显生疏。',
+    description: '缓解疲劳、压力和心态波动，度假成功时心态恢复平稳，但手感明显生疏。',
     apCost: 50,
     eventType: 'routine',
     check: {
@@ -196,6 +197,7 @@ export const ACTIONS: ActionDef[] = [
         feel: -2.5,
         fatigue: -45,
         stress: -60,
+        tilt: -3,
       },
     },
     failure: {
@@ -204,6 +206,7 @@ export const ACTIONS: ActionDef[] = [
         feel: -3,
         fatigue: -30,
         stress: -40,
+        tilt: -1,
       },
     },
     comboOpens: [
@@ -242,7 +245,7 @@ export const ACTIONS: ActionDef[] = [
   {
     id: 'action-meditation',
     label: '冥想静心',
-    description: '专注呼吸与正念练习，快速缓解疲劳和压力，不消耗成长预算。',
+    description: '专注呼吸与正念练习，快速缓解疲劳和压力。',
     apCost: 15,
     eventType: 'routine',
     check: {

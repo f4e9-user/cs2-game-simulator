@@ -24,7 +24,7 @@ export const DAILY_EVENTS: EventDef[] = [
         check: { primary: 'agility', dc: 7, traitBonuses: { solo: 2, mechanical: 2, grinder: 1, aimer: 1 } },
         success: {
           narrative:
-            '今天状态不错，手感跟着了，几把连胜，准星像有自己的想法。',
+            '今天个人状态不错，打完几局手感也热起来了。',
           dailyGrowth: 'agility',
           stateDelta: {
             feel: 1.5,
@@ -146,7 +146,7 @@ export const DAILY_EVENTS: EventDef[] = [
         },
         failure: {
           narrative:
-            '输了很多局，疲劳和挫败感叠在一起，感觉比较糟糕。',
+            '越打越累，最后几局你已经很难集中精神了。',
           stateDelta: {
             feel: -1.5,
             fatigue: 30,
@@ -253,7 +253,7 @@ export const DAILY_EVENTS: EventDef[] = [
         description: '别人在休息，你趁机多刷几把。',
         check: { primary: 'agility', dc: 6, traitBonuses: { grinder: 3, solo: 1 } },
         success: {
-          narrative: '没有压力的天梯状态出奇的好，一口气六连胜，手感烫手。',
+          narrative: '这次没给自己太大压力，反而找回了手感。',
           dailyGrowth: 'agility',
           stateDelta: {
             feel: 2,
@@ -262,7 +262,7 @@ export const DAILY_EVENTS: EventDef[] = [
           },
         },
         failure: {
-          narrative: '轻松氛围下你反而打得漫不经心，输了也无所谓，但什么也没练到。',
+          narrative: '没了比赛压力，你打得有点漫不经心，没练出什么效果。',
           stateDelta: {
             feel: -0.5,
             fatigue: 10,

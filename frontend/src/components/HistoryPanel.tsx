@@ -1,3 +1,4 @@
+import { eventDate } from '@/lib/careerReview';
 import type { RoundResult, StatKey } from '@/lib/types';
 import { EVENT_TYPE_LABELS, STAT_LABELS, formatDelta } from '@/lib/format';
 
@@ -38,7 +39,7 @@ export function HistoryPanel({ history }: { history: RoundResult[] }) {
             style={index > 0 ? { borderTop: '1px solid #21262d', marginTop: 10, paddingTop: 10 } : undefined}
           >
             <div className="history-meta">
-              <span>回合 {r.round}</span>
+              <span>{eventDate(r)}</span>
               {stepLabel && <span>· {stepLabel}</span>}
               <span>· {EVENT_TYPE_LABELS[r.eventType]}</span>
               <span>· {r.eventTitle}</span>

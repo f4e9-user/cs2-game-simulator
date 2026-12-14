@@ -1,6 +1,10 @@
+import { playerDate } from '../../../shared/calendar.js';
+import { localWorldEvent, selectedPlan, worldEventPrompt } from './localWorldEvent.js';
+import type { DirectorOption, DirectorProposal } from '../engine/worldDirector.js';
 import type { Background, Env, EventDef, GameEventPublic, LeaderboardTeam, Player, RoundResult, Trait, WeeklyNewsItem } from '../types.js';
 import { formatEnding } from '../../../shared/endings.js';
-import { careerSummaryFacts } from './summary.js';
+import { careerSummaryFacts, isFinishedMatch, withRetirementTimeout } from './summary.js';
+import { EPILOGUE_SYSTEM_PROMPT } from './epilogue.js';
 import { LlmLogger } from './logger.js';
 import { fetchWithRetry } from './fetchWithRetry.js';
 import {
@@ -27,7 +31,9 @@ import {
   buildContentGuardPrompt,
   CONTENT_GUARD_SYSTEM_PROMPT,
   parseContentGuardVerdict,
+  personalScope,
   quickCheck,
+  safeProse,
   type ContentGuardVerdict,
 } from './contentGuard.js';
 
@@ -37,11 +43,14 @@ export interface AiService {
   narrateStream(input: NarrativePromptInput): AsyncIterable<string>;
   narrateShopPurchase(input: ShopNarrativeInput): Promise<string>;
   summarize(player: Player, history: RoundResult[], ending?: string): Promise<string>;
+  writeEpilogue?(prompt: string): Promise<string | null>;
   intro(player: Player, traits: Trait[], background: Background): Promise<string>;
   judgeCustomAction(playerInput: string, event: GameEventPublic, player: Player): Promise<CustomActionJudgment | null>;
   validateJudgment(playerInput: string, event: GameEventPublic, judgment: CustomActionJudgment): Promise<JudgmentValidation>;
   simulateSocialFeed(player: Player, recentHistory: RoundResult[], leaderboard: LeaderboardTeam[], weeklyNews?: WeeklyNewsItem[]): Promise<SocialFeedPost[]>;
   generateEvents(player: Player, history: RoundResult[], worldStorylines?: string[]): Promise<EventDef[] | null>;
+  generateWorldTurn?(player: Player, history: RoundResult[], stories: string[], options: DirectorOption[]):
+    Promise<{ events: EventDef[] | null; proposal?: DirectorProposal }>;
   simulateLeaderboardTick?(
     teams: LeaderboardTeam[],
     player: Player,
@@ -55,7 +64,15 @@ const NARRATIVE_SYSTEM_PROMPT =
   '禁止凭特质名称自由联想——以收到的上下文为准。';
 
 const SUMMARY_SYSTEM_PROMPT =
-  '你是一个 CS2 电竞生涯传记作者。只输出小结正文，不要标题，不要解释。';
+  '你是一个 CS2 电竞生涯传记作者。只输出小结正文，不要标题，不要解释。只描述给定履历，禁止推测天赋、潜力和能力上限。';
+
+// Both retirement stories have a deterministic fallback. Don't start more
+// paid attempts after the summary page has already switched to it.
+function chatRetryOptions(method: string) {
+  return method === 'summarize' || method === 'writeEpilogue'
+    ? { timeoutMs: 9_000, maxRetries: 0 }
+    : undefined;
+}
 
 const INTRO_SYSTEM_PROMPT =
   '你是一个 CS2 电竞小说的开篇作者。只输出开篇正文，不要标题，不要解释。\n' +
@@ -148,143 +165,22 @@ function parseSocialFeed(text: string | null): { value: SocialFeedPost[]; parsed
   }
 }
 
-const TEMPLATE_RIVAL_POSTS = [
-  '训练营最后一天，就等正式开赛了，感谢大家的支持 🔥',
-  '本周战绩不错，继续磨合新阵容，下一场见真章 😤',
-  '赛季末冲刺阶段，每一场都不容有失 🎯',
-  '感谢赞助商一路相伴，新周边即将上线，敬请期待 👕',
-];
-
-const TEMPLATE_MEDIA_OUTLETS = [
-  { author: 'CS2 电竞速报', handle: '@cs2daily' },
-  { author: '电子竞技周刊', handle: '@esports_weekly' },
-  { author: '转会雷达', handle: '@transfer_radar' },
-  { author: '赛事内幕', handle: '@match_insider' },
-];
-
-const TEMPLATE_MEDIA_POSTS = [
-  '本赛季冒出不少新面孔，职业圈的新陈代谢越来越快 👀',
-  '下周大赛开幕，这批种子队的状态都不错，好戏在后头 🏆',
-  '转会流言不断，多支队伍正在私下接触选手 📰',
-  '今日训练局直播破了平台纪录，CS2 热度持续上升 📈',
-];
-
-const TEMPLATE_STAR_HANDLES = [
-  { author: 's1mple', handle: '@s1mple_legacy' },
-  { author: 'ZywOo', handle: '@zywoo_beast' },
-  { author: 'm0NESY', handle: '@m0nesy_ace' },
-  { author: 'sh1ro', handle: '@sh1ro_sniper' },
-  { author: 'ropz', handle: '@ropz_clutch' },
-  { author: 'NiKo', handle: '@niko_rifle' },
-];
-
-const TEMPLATE_STAR_POSTS = [
-  '刚拿到新外设，手感起飞 🎮',
-  '训练赛打了个 30-8，状态不错 🔥',
-  '感谢粉丝们的支持，决赛见 💪',
-  '最近转会流言很多，市场挺活跃的 👀',
-  '新地图池还要适应，老图细节不能丢 📋',
-  '刚打完一场高质量训练赛，学到很多 📝',
-];
-
-const TEMPLATE_INDUSTRY_HANDLES = [
-  { author: 'CS分析师老李', handle: '@cs_analyst' },
-  { author: '解说小刘', handle: '@caster_liu' },
-  { author: '圈内老炮', handle: '@insider_guru' },
-  { author: '电竞观察室', handle: '@esports_observe' },
-];
-
-const TEMPLATE_INDUSTRY_POSTS = [
-  '本周赛事预测：A队阵容深度占优，但B队个人能力更强 🏆',
-  '新赛季观赛数据又创新高，CS2 生态越来越健康 📈',
-  '某顶级选手合约即将到期，多队已经在试探 👀',
-  '训练室探访：看看职业选手的一天是怎么过的 🎥',
-];
-
-function templateSocialFeed(player: Player, leaderboard: LeaderboardTeam[]): SocialFeedPost[] {
+function templateSocialFeed(player: Player, history: RoundResult[], weeklyNews?: WeeklyNewsItem[]): SocialFeedPost[] {
   const posts: SocialFeedPost[] = [];
-  const r = player.round;
-
-  // 队友帖（有队伍时，轮流展示不同队友）
-  if (player.roster && player.roster.length > 0) {
-    const tmIdx = r % player.roster.length;
-    const tm = player.roster[tmIdx]!;
-    posts.push({
-      author: tm.name,
-      authorType: 'teammate',
-      handle: `@${tm.name.toLowerCase().replace(/\s+/g, '_').slice(0, 15)}`,
-      content: '今天训练量很大，但感觉状态在上升 💪 继续冲！',
-    });
+  const match = history.slice(-5).reverse().find(isFinishedMatch);
+  if (match) {
+    posts.push({ author: '赛后观察', authorType: 'media', handle: '@roundup',
+      content: `${match.teamSnapshot?.name ?? player.name}在「${match.eventTitle}」${match.success ? '获胜' : '落败'}。` +
+        (match.opponentSnapshot ? `这次对手是${match.opponentSnapshot.name}。` : '') });
   }
-
-const TEMPLATE_CLUB_POSTS = [
-  '战队本周训练圆满收尾，感谢球迷们一如既往的支持 ❤️',
-  '新周边即将上架，记得关注官方商城 👕',
-  '下周大赛预告，全员已就位，敬请期待 🏆',
-  '感谢合作伙伴的持续支持，我们将继续全力以赴 🤝',
-];
-
-  // 俱乐部官号
-  if (player.team) {
-    const clubIdx = r % TEMPLATE_CLUB_POSTS.length;
-    posts.push({
-      author: player.team.name,
-      authorType: 'club',
-      handle: `@${player.team.tag.toLowerCase()}`,
-      content: TEMPLATE_CLUB_POSTS[clubIdx]!,
-    });
-  }
-
-  // 对手帖：轮转使用 player.rivals 和 leaderboard 队伍
-  const worldTeams = leaderboard.filter((t) => !t.isPlayer).slice(0, 6);
-  const rivalPool = (player.rivals && player.rivals.length > 0)
-    ? player.rivals
-    : worldTeams;
-  if (rivalPool.length > 0) {
-    const rivalIdx = r % rivalPool.length;
-    const rivalTeam = rivalPool[rivalIdx]!;
-    const contentIdx = r % TEMPLATE_RIVAL_POSTS.length;
-    posts.push({
-      author: rivalTeam.name,
-      authorType: 'rival',
-      handle: `@${rivalTeam.tag.toLowerCase()}`,
-      content: TEMPLATE_RIVAL_POSTS[contentIdx]!,
-    });
-  }
-
-  // 明星选手帖（每轮轮转一位不同明星）
-  const starIdx = r % TEMPLATE_STAR_HANDLES.length;
-  const star = TEMPLATE_STAR_HANDLES[starIdx]!;
-  const starContentIdx = (r + 2) % TEMPLATE_STAR_POSTS.length;
-  posts.push({
-    author: star.author,
-    authorType: 'star',
-    handle: star.handle,
-    content: TEMPLATE_STAR_POSTS[starContentIdx]!,
+  const story = weeklyNews?.at(-1);
+  if (story?.report?.champion) posts.push({
+    author:'看台边', authorType:'fan', handle:'@onemore',
+    content:`想看看${story.report.champion}在下一站能不能延续这样的表现。`
   });
-
-  // 圈内/解说帖（轮转不同人士）
-  const industryIdx = r % TEMPLATE_INDUSTRY_HANDLES.length;
-  const industry = TEMPLATE_INDUSTRY_HANDLES[industryIdx]!;
-  const industryContentIdx = (r + 3) % TEMPLATE_INDUSTRY_POSTS.length;
-  posts.push({
-    author: industry.author,
-    authorType: 'industry',
-    handle: industry.handle,
-    content: TEMPLATE_INDUSTRY_POSTS[industryContentIdx]!,
-  });
-
-  // 媒体帖（轮转不同媒体账号）
-  const outletIdx = r % TEMPLATE_MEDIA_OUTLETS.length;
-  const outlet = TEMPLATE_MEDIA_OUTLETS[outletIdx]!;
-  const mediaContentIdx = (r + 1) % TEMPLATE_MEDIA_POSTS.length;
-  posts.push({
-    author: outlet.author,
-    authorType: 'media',
-    handle: outlet.handle,
-    content: TEMPLATE_MEDIA_POSTS[mediaContentIdx]!,
-  });
-
+  if (player.investment?.news) posts.push({author:'产业观察', authorType:'industry', handle:'@circuit', content:player.investment.news});
+  if (!posts.length) posts.push({author:'看台边',authorType:'fan',handle:'@onemore',
+    content:`${playerDate(player)}，想看看今天有没有新人打出来。`});
   return posts;
 }
 
@@ -342,10 +238,15 @@ class TemplateNarrator implements AiService {
     const matches = facts.matchCount
       ? `比赛 ${facts.matchWins} 胜 ${facts.matchLosses} 负，胜率 ${facts.matchWinRate}%（按完整场次/系列赛统计）`
       : '暂无已完成的比赛';
-    return `${player.name} 完成了 ${facts.rounds} 回合生涯。${events}。${matches}。结局：${formatEnding(ending)}。`;
+    const legacy = player.life?.legacy.slice(-2).join('、');
+    const memory = player.director?.memories.find(m => m.milestone === 'kept' || m.kind === 'person')?.text;
+    return `${player.name} 完成了 ${facts.rounds} 回合生涯。${events}。${matches}。结局：${formatEnding(ending)}。` +
+      (legacy ? `留下的印记有${legacy}。` : '') + (memory ?? '');
   }
 
   async intro(player: Player, _traits: Trait[], background: Background): Promise<string> {
+    const life = player.lifeStory;
+    if (life) return `${player.name}，${life.firstCsAge} 岁开始打 CS 时，你和${life.friend}大概都没想到，你会认真考虑走职业这条路。今天，你的第一季从${life.birthplace.split(' · ').at(-1)}开始。`;
     return `${player.name}，${background.description}这条路，没有人能替你走。`;
   }
 
@@ -357,8 +258,8 @@ class TemplateNarrator implements AiService {
     return { valid: true };
   }
 
-  async simulateSocialFeed(player: Player, _recentHistory: RoundResult[], leaderboard: LeaderboardTeam[], _weeklyNews?: WeeklyNewsItem[]): Promise<SocialFeedPost[]> {
-    return templateSocialFeed(player, leaderboard);
+  async simulateSocialFeed(player: Player, recentHistory: RoundResult[], _leaderboard: LeaderboardTeam[], weeklyNews?: WeeklyNewsItem[]): Promise<SocialFeedPost[]> {
+    return templateSocialFeed(player, recentHistory, weeklyNews);
   }
 
   async generateEvents(): Promise<EventDef[] | null> {
@@ -417,7 +318,7 @@ abstract class BaseLlmNarrator implements AiService {
   async narrate(input: NarrativePromptInput): Promise<string> {
     const traitRules = await this.buildTraitRules(input.player);
     const text = await this.doChat(NARRATIVE_SYSTEM_PROMPT, buildNarrativePrompt(input, traitRules), 1200, false, 'narrate');
-    if (!text || text.length === 0) return input.baseNarrative;
+    if (!text || !safeProse(text, input.player) || !personalScope(text, input.player)) return input.baseNarrative;
     // ContentGuard: synchronous — blocks bad content before it reaches the caller.
     // Custom actions get full Tier-1 + Tier-2 check; standard paths get Tier-1 only.
     const verdict = await this.guardContent(text, input.player.name, !!input.customAction);
@@ -429,33 +330,45 @@ abstract class BaseLlmNarrator implements AiService {
     const chunks: string[] = [];
     for await (const chunk of this.doChatStream(NARRATIVE_SYSTEM_PROMPT, buildNarrativePrompt(input, traitRules), 1200, 'narrateStream')) {
       chunks.push(chunk);
-      yield chunk;
     }
-    // ContentGuard: background audit via waitUntil — does NOT block the stream.
-    // Violations are logged to KV through the existing doChat logger.
-    if (this.ctx && chunks.length > 0) {
-      this.ctx.waitUntil(
-        this.guardContent(chunks.join(''), input.player.name, !!input.customAction).catch(() => undefined),
-      );
+    // A score may be split over several SSE chunks. Never publish the first
+    // half of an unchecked claim. The deterministic choice is already visible.
+    const text = chunks.join('');
+    if (!safeProse(text, input.player) || !personalScope(text, input.player) ||
+        !(await this.guardContent(text, input.player.name, !!input.customAction)).ok) {
+      yield input.baseNarrative;
+      return;
     }
+    yield* chunks;
   }
 
   async narrateShopPurchase(input: ShopNarrativeInput): Promise<string> {
     const traitRules = await this.buildTraitRules(input.player);
     const text = await this.doChat(NARRATIVE_SYSTEM_PROMPT, buildShopNarrativePrompt(input, traitRules), 300, false, 'narrateShopPurchase');
     if (!text || text.length === 0) return input.baseNarrative;
-    const { ok } = quickCheck(text);
-    return ok ? text : input.baseNarrative;
+    return safeProse(text, input.player) ? text : input.baseNarrative;
   }
 
   async summarize(player: Player, history: RoundResult[], ending?: string): Promise<string> {
-    return (await this.doChat(SUMMARY_SYSTEM_PROMPT, buildSummaryPrompt(player, history, ending), 300, false, 'summarize')) ?? '';
+    const text = await withRetirementTimeout(() =>
+      this.doChat(SUMMARY_SYSTEM_PROMPT, buildSummaryPrompt(player, history, ending), 300, false, 'summarize'));
+    if (!text?.trim() || !safeProse(text, player) ||
+        /潜力|天赋|上限|potential|ceiling|签约|解约|转会|封神/i.test(text)) {
+      return new TemplateNarrator().summarize(player, history, ending);
+    }
+    return text;
+  }
+
+  writeEpilogue(prompt: string): Promise<string | null> {
+    return this.doChat(EPILOGUE_SYSTEM_PROMPT, prompt, 650, false, 'writeEpilogue');
   }
 
   async intro(player: Player, traits: Trait[], background: Background): Promise<string> {
     const traitConfig = await this.getTraitConfig();
     const traitRules = buildTraitRulesForPlayer(traits.map((t) => t.id), traitConfig);
-    return (await this.doChat(INTRO_SYSTEM_PROMPT, buildIntroPrompt(player, traits, background, traitRules), 1200, false, 'intro')) ?? '';
+    const text = await this.doChat(INTRO_SYSTEM_PROMPT, buildIntroPrompt(player, traits, background, traitRules), 1200, false, 'intro');
+    return text && safeProse(text, player) && personalScope(text, player)
+      ? text : new TemplateNarrator().intro(player, traits, background);
   }
 
   async judgeCustomAction(playerInput: string, event: GameEventPublic, player: Player): Promise<CustomActionJudgment | null> {
@@ -498,9 +411,9 @@ abstract class BaseLlmNarrator implements AiService {
     return parsed.value;
   }
 
-  async simulateSocialFeed(player: Player, recentHistory: RoundResult[], leaderboard: LeaderboardTeam[], _weeklyNews?: WeeklyNewsItem[]): Promise<SocialFeedPost[]> {
+  async simulateSocialFeed(player: Player, recentHistory: RoundResult[], leaderboard: LeaderboardTeam[], weeklyNews?: WeeklyNewsItem[]): Promise<SocialFeedPost[]> {
     const traitRules = await this.buildTraitRules(player);
-    const userPrompt = buildSocialFeedPrompt(player, recentHistory, leaderboard, traitRules);
+    const userPrompt = buildSocialFeedPrompt(player, recentHistory, leaderboard, traitRules, weeklyNews);
     const text = await this.doChat(SOCIAL_SYSTEM_PROMPT, userPrompt, 1500, false, 'simulateSocialFeed');
     const posts = parseSocialFeed(text);
     if (text && !posts.parsed) {
@@ -518,8 +431,13 @@ abstract class BaseLlmNarrator implements AiService {
     }
     // PostFilter Agent: remove posts that contain mechanic variable leaks.
     // Social posts can use third-person ("他/她") legitimately, so persona check is skipped here.
-    const filtered = posts.value.filter((p) => quickCheck(p.content).ok);
-    return filtered.length > 0 ? filtered : templateSocialFeed(player, leaderboard);
+    const filtered = posts.value.filter(p =>
+      ['fan','media','industry'].includes(p.authorType) && p.content.length <= 120 &&
+      !/官宣|据传|爆料|签约|加盟|离队|转会|禁赛|\d+\s*[:：比-]\s*\d+/.test(p.content) &&
+      !(weeklyNews ?? []).slice(-4).some(n => p.content.includes(n.title) || p.content.includes(n.narrative)) &&
+      safeProse(p.content, player) && quickCheck(p.author).ok && quickCheck(p.handle).ok
+    ).slice(0,3);
+    return filtered.length > 0 ? filtered : templateSocialFeed(player, recentHistory, weeklyNews);
   }
 
   async generateEvents(player: Player, history: RoundResult[], worldStorylines: string[] = []): Promise<EventDef[] | null> {
@@ -529,7 +447,7 @@ abstract class BaseLlmNarrator implements AiService {
       '你是一个 CS2 电竞生涯的事件设计师。只输出 JSON 数组，不加任何其他内容。',
       prompt,
       1200,
-      true,
+      false,
       'generateEvents',
     );
     const jsonArrayFound = extractJsonArray(text) !== null;
@@ -605,7 +523,7 @@ class AnthropicNarrator extends BaseLlmNarrator {
         method: 'POST',
         headers: this.getHeaders(),
         body: this.buildBody(systemPrompt, userPrompt, maxTokens),
-      });
+      }, chatRetryOptions(method));
       if (!res.ok) {
         const errorBody = await res.text().catch(() => `HTTP ${res.status}`);
         await logLlmEvent(this.logger, { method, provider: 'anthropic', model: this.model, systemPrompt, userPrompt, response: null, error: errorBody, latencyMs: Date.now() - t0, stream: false });
@@ -652,6 +570,17 @@ class AnthropicNarrator extends BaseLlmNarrator {
 
 // ── OpenAI-compatible ────────────────────────────────────────────
 
+const LOCAL_MODEL = 'qwen4-35b-a3b-1202';
+const LOCAL_ENDPOINT = 'http://192.168.8.3:4000/v1';
+
+function localChatOptions(method: string) {
+  // Background tasks share the Worker's waitUntil deadline. Foreground
+  // narrative requests can be skipped while the player continues.
+  const prose = ['intro', 'simulateSocialFeed', 'narrateShopPurchase', 'narrateStream'].includes(method);
+  const timeoutMs = method === 'generateEvents' ? 28_000 : prose ? 30_000 : 9_000;
+  return { timeoutMs, maxRetries: 0 };
+}
+
 class OpenAINarrator extends BaseLlmNarrator {
   constructor(private apiKey: string, private model: string, private baseUrl: string, logger?: LlmLogger, ctx?: WaitUntilCtx) {
     super(logger, ctx);
@@ -665,6 +594,7 @@ class OpenAINarrator extends BaseLlmNarrator {
     try {
       const body: Record<string, unknown> = {
         model: this.model,
+        ...(this.model === LOCAL_MODEL ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         max_tokens: maxTokens,
         messages: [
           { role: 'system', content: systemPrompt },
@@ -673,10 +603,10 @@ class OpenAINarrator extends BaseLlmNarrator {
       };
       if (jsonMode) body.response_format = { type: 'json_object' };
       const res = await fetchWithRetry(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
+        method: 'POST', redirect: 'manual',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
         body: JSON.stringify(body),
-      });
+      }, this.model === LOCAL_MODEL ? localChatOptions(method) : chatRetryOptions(method));
       if (!res.ok) {
         const errorBody = await res.text().catch(() => `HTTP ${res.status}`);
         await logLlmEvent(this.logger, { method, provider: 'openai', model: this.model, systemPrompt, userPrompt, response: null, error: errorBody, latencyMs: Date.now() - t0, stream: false });
@@ -698,10 +628,11 @@ class OpenAINarrator extends BaseLlmNarrator {
     let streamError: string | undefined;
     try {
       const res = await fetchWithRetry(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
+        method: 'POST', redirect: 'manual',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
         body: JSON.stringify({
           model: this.model,
+          ...(this.model === LOCAL_MODEL ? { chat_template_kwargs: { enable_thinking: false } } : {}),
           max_tokens: maxTokens,
           stream: true,
           messages: [
@@ -709,7 +640,7 @@ class OpenAINarrator extends BaseLlmNarrator {
             { role: 'user', content: userPrompt },
           ],
         }),
-      });
+      }, this.model === LOCAL_MODEL ? localChatOptions(method) : undefined);
       if (!res.ok) {
         streamError = await res.text().catch(() => `HTTP ${res.status}`);
         return;
@@ -729,6 +660,20 @@ class OpenAINarrator extends BaseLlmNarrator {
   }
 }
 
+class LocalQwenNarrator extends OpenAINarrator {
+  async generateWorldTurn(player: Player, history: RoundResult[], stories: string[], options: DirectorOption[]) {
+    const text = await this.doChat('你在模拟虚构电竞世界，负责俱乐部的长期规划和选手日常。',
+      worldEventPrompt(player, history, stories, options), 520, true, 'generateEvents');
+    // These are deliberately independent. Bad prose cannot change the
+    // decision, and a bad index cannot give the model additional powers.
+    return { events: localWorldEvent(text, player), proposal: selectedPlan(text, options) };
+  }
+
+  override async generateEvents(player: Player, history: RoundResult[], stories: string[] = []) {
+    return (await this.generateWorldTurn(player, history, stories, [])).events;
+  }
+}
+
 // ── Factory ──────────────────────────────────────────────────────
 
 type WaitUntilCtx = { waitUntil(p: Promise<unknown>): void };
@@ -736,6 +681,14 @@ type WaitUntilCtx = { waitUntil(p: Promise<unknown>): void };
 export function makeAiService(env: Env, ctx?: WaitUntilCtx): AiService {
   const provider = (env.AI_PROVIDER ?? 'none').toLowerCase();
   const logger = env.KV ? new LlmLogger(env.KV, ctx) : undefined;
+
+  // Pin this credential to the approved LAN deployment. Never send it to a
+  // configurable URL or fall back to another provider when it is unavailable.
+  if (provider === 'qwen-local') {
+    return env.LOCAL_QWEN_KEY
+      ? new LocalQwenNarrator(env.LOCAL_QWEN_KEY, LOCAL_MODEL, LOCAL_ENDPOINT, logger, ctx)
+      : new TemplateNarrator();
+  }
 
   if (provider === 'anthropic' && env.ANTHROPIC_API_KEY) {
     const model = env.AI_MODEL ?? 'claude-haiku-4-5-20251001';

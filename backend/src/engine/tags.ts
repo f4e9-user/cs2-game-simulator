@@ -111,6 +111,15 @@ export function refreshTagExpiry(
   return next;
 }
 
+// Between weekly settlements, only the cash indicator should change. The
+// bankruptcy streak is still counted once, when the week advances.
+export function clearBrokeTagIfFunded(player: Player): void {
+  if (player.stats.money <= 0 || !player.tags.includes('broke')) return;
+  player.tags = player.tags.filter((tag) => tag !== 'broke');
+  player.tagExpiry = { ...player.tagExpiry };
+  delete player.tagExpiry.broke;
+}
+
 export function applyAutomaticTagCleanup(
   player: Player,
   removedTags: string[] = [],
@@ -126,10 +135,14 @@ export function applyAutomaticTagCleanup(
   if (!player.team || (player.teamTrust ?? 0) < 40) addRemove('team-trust');
   if (!player.team) {
     [
+      'has-team',
+      'just-joined-team',
+      'missed-practice',
       'locker-tension',
       'suppressed-anger',
       'role-confusion',
       'role-transition-active',
+      'role-transition-eligible',
       'role-transition-cd',
       'role-crystallize-cd',
       'caller-discipline',
@@ -152,9 +165,16 @@ export function applyAutomaticTagCleanup(
     ].forEach(addRemove);
   }
   if ((player.stats.money ?? 0) > 0) addRemove('broke');
-  if ((player.restRounds ?? 0) <= 0) addRemove('injured');
+  if ((player.restRounds ?? 0) <= 0) {
+    addRemove('injured');
+    addRemove('forced-rest');
+  }
   if (!hasBuff(player, 'agent-support')) addRemove('has-agent');
   if (!player.pendingApplication) {
+    addRemove('applying');
+    addRemove('interview-pending');
+    addRemove('interview-ready');
+    addRemove('application-youth-score-ready');
     addRemove('application-response-ready');
     addRemove('application-path-open-match');
     addRemove('application-path-talent');
@@ -171,9 +191,17 @@ export function applyAutomaticTagCleanup(
   }
   if (!player.roleTransition) addRemove('role-transition-active');
 
-  if (remove.size === 0) return player;
+  // A stale forced appointment would reserve the player's next event slot
+  // indefinitely and prevent transfer-window offers.
+  const forced = player.forceNextEvent;
+  const stale = forced === 'chain-rival-scout' || forced === 'tryout-invite' ||
+    forced === 'promotion-rookie-to-youth' ||
+    (forced?.startsWith('chain-teammate-transfer-') &&
+      !player.roster?.some(m => m.id === player.pendingDeparture?.slotId)) ||
+    (forced?.startsWith('chain-club-') && forced !== 'chain-club-rejected' && !player.pendingApplication);
+  if (remove.size === 0 && !stale) return player;
   const tags = player.tags.filter((tag) => !remove.has(tag));
   const tagExpiry = { ...(player.tagExpiry ?? {}) };
   for (const tag of remove) delete tagExpiry[tag];
-  return { ...player, tags, tagExpiry };
+  return { ...player, tags, tagExpiry, forceNextEvent: stale ? null : forced };
 }

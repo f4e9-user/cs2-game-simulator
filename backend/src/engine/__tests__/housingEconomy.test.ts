@@ -1,3 +1,4 @@
+import { formatMoney } from '../../../../shared/currency.js';
 import { describe, expect, it } from 'vitest';
 import { getEventById } from '../../data/events/index.js';
 import { initPlayer } from '../player.js';
@@ -12,6 +13,7 @@ import {
   processLivingEconomy,
 } from '../housing.js';
 import { processRecoverySystems } from '../recovery.js';
+import { applyGrowth } from '../resolver.js';
 
 function createHomeOwner(money: number, mortgagePrincipal?: number) {
   const player = initPlayer({
@@ -61,8 +63,8 @@ describe('housing economy', () => {
     expect(player.volatile.fatigue).toBe(20);
     expect(player.stress).toBe(10);
     expect(effects).toEqual(expect.arrayContaining([
-      '生活费支出 -1K',
-      '住宿支出：宿舍/合租 -1K（本地城市）',
+      '生活费支出 -¥1,000',
+      '住宿支出：宿舍/合租 -¥1,000（本地城市）',
     ]));
   });
 
@@ -81,9 +83,9 @@ describe('housing economy', () => {
     processLivingEconomy(player, effects);
 
     expect(player.stats.money).toBe(13);
-    expect(player.volatile.fatigue).toBe(8);
-    expect(player.stress).toBe(3);
-    expect(effects).toContain('住宿恢复：疲劳 -2，压力 -2');
+    expect(player.volatile.fatigue).toBe(6);
+    expect(player.stress).toBe(2);
+    expect(effects).toContain('住宿恢复：疲劳 -4，压力 -3');
   });
 
   it('charges a moving cost when switching housing tiers', () => {
@@ -99,7 +101,7 @@ describe('housing economy', () => {
     expect(result.success).toBe(true);
     expect(result.player?.housing?.tier).toBe('basic-rental');
     expect(result.player?.stats.money).toBe(14);
-    expect(result.message).toContain('搬家成本 -6K');
+    expect(result.message).toContain('搬家成本 -¥6,000');
   });
 
   it('rejects switching to the current housing tier', () => {
@@ -144,6 +146,25 @@ describe('housing economy', () => {
     expect(player.volatile.fatigue).toBeGreaterThan(10);
     expect(player.stress).toBeGreaterThan(10);
     expect(effects.some((effect) => effect.startsWith('住宿波动：'))).toBe(true);
+  });
+
+  it.each([
+    { money: 0, fatigue: 99, stress: 100, message: '住宿波动：公共设备临时维修（疲劳 +1）' },
+    { money: 3, fatigue: 98, stress: 97, message: '住宿波动：公共设备临时维修（疲劳 +2，压力 +3，资金 -¥1,000）' },
+  ])('reports only actual shared-housing repairs at $money K', ({ money, fatigue, stress, message }) => {
+    const player = createHomeOwner(money);
+    player.housing = { tier: 'shared-housing', movedAtRound: 0 };
+    player.volatile.fatigue = fatigue;
+    player.stress = stress;
+    const effects: string[] = [];
+    const rolls = [0, 0.95];
+    processLivingEconomy(player, effects, { rng: () => rolls.shift()! });
+
+    expect(player.stats.money).toBe(0);
+    expect(player.volatile.fatigue).toBe(100);
+    expect(player.stress).toBe(100);
+    expect(effects.at(-1)).toBe(message);
+    if (!money) expect(effects).toHaveLength(1);
   });
 
   it('exposes housing event tags only for low and mid tier housing', () => {
@@ -215,10 +236,106 @@ describe('housing economy', () => {
     processLivingEconomy(player, effects, { rng: () => 0.99 });
 
     expect(player.stats.money).toBe(24);
-    expect(player.volatile.fatigue).toBe(15);
-    expect(player.stress).toBe(16);
-    expect(effects).toContain('房产设施维护 -3K');
-    expect(effects).toContain('房产设施加成：疲劳 -2，压力 -2');
+    expect(player.volatile.fatigue).toBe(12);
+    expect(player.stress).toBe(13);
+    expect(effects).toContain('房产设施维护 -¥3,000');
+    expect(effects).toContain('住宿恢复：疲劳 -5，压力 -4');
+    expect(effects).toContain('房产设施加成：疲劳 -3，压力 -3');
+  });
+
+  it('reports partial upkeep and stops unpaid facility bonuses', () => {
+    const player = createHomeOwner(4);
+    player.housing!.assets!.facilities = { trainingRoom: 1, reviewRoom: 1, restRoom: 1 };
+    player.volatile.fatigue = 4;
+    player.stress = 0;
+    const effects: string[] = [];
+    processLivingEconomy(player, effects);
+
+    expect(player.stats.money).toBe(0);
+    expect(player.volatile.fatigue).toBe(0);
+    expect(effects.slice(2)).toEqual(['房产设施维护 -¥1,000', '维护费用未结清，房产设施本周暂停。', '住宿恢复：疲劳 -4']);
+    const nextEffects: string[] = [];
+    processLivingEconomy(player, nextEffects);
+    expect(nextEffects).toContain('维护费用未结清，房产设施本周暂停。');
+    expect(player.buffs).toEqual([]);
+  });
+
+  it('reports rental and mortgage income actually credited at the balance cap', () => {
+    const player = createHomeOwner(MONEY_MAX - 1);
+    const mortgage = applyHomeAssetAction(player, 'mortgage');
+    expect(mortgage.success).toBe(false);
+    expect(mortgage.message).toContain('资金上限');
+    expect(player.stats.money).toBe(MONEY_MAX - 1);
+    expect(player.housing?.assets?.mortgagePrincipal).toBeUndefined();
+
+    const landlord = createHomeOwner(MONEY_MAX);
+    landlord.housing!.cityId = 'major-hub';
+    landlord.housing!.assets!.rentalActive = true;
+    const effects: string[] = [];
+    processLivingEconomy(landlord, effects, { rng: () => 0.99 });
+    expect(landlord.stats.money).toBe(MONEY_MAX);
+    expect(effects).toContain('房产出租收入 +¥3,000（受资金上限影响）');
+  });
+
+  it('credits rent before subsistence expenses, clears poverty and records the real net', () => {
+    const p = createHomeOwner(0);
+    p.tags.push('broke');
+    p.volatile.fatigue = 50;
+    p.stress = 30;
+    expect(applyHomeAssetAction(p, 'rent-out').success).toBe(true);
+    expect(housingEventTags(p)).toContain('housing-low');
+    expect(housingEventTags(p)).not.toContain('housing-home');
+    processLivingEconomy(p, [], { rng: () => 0.99 });
+    expect(p.stats.money).toBe(1);
+    expect(p.tags).not.toContain('broke');
+    expect(p.volatile.fatigue).toBe(50);
+    expect(p.stress).toBe(30);
+    expect(p.housing?.lastCost).toEqual({ round: p.round, rent: 3, net: 1 });
+    expect(p.housing?.assets?.lastRental).toMatchObject({ living: 1, accommodation: 1, rent: 3, net: 1 });
+    p.round++;
+    processLivingEconomy(p, [], { rng: () => 0.99 });
+    expect(p.housing?.assets?.rentalCollected).toBe(6);
+    expect(p.stats.money).toBe(2);
+  });
+
+  it('refreshes two paid training boosts without stacking and suspends them during a lease', () => {
+    const p = createHomeOwner(100);
+    p.housing!.assets!.facilities = { trainingRoom: 1, reviewRoom: 1, restRoom: 0 };
+    for (let i = 0; i < 2; i++) {
+      processLivingEconomy(p);
+      p.round++;
+    }
+    expect(p.buffs.map(b => b.remainingUses)).toEqual([2, 2]);
+    for (const [stat, tag] of [['agility', 'ranked'], ['intelligence', 'training']] as const) {
+      const base = applyGrowth(p.stats, stat, 0.15, 0, [], tag);
+      const trained = applyGrowth(p.stats, stat, 0.15, 0, p.buffs, tag);
+      expect(trained.grown).toBeCloseTo(base.grown * 1.08);
+    }
+    expect(applyHomeAssetAction(p, 'rent-out').success).toBe(true);
+    expect(p.buffs).toEqual([]);
+    expect(applyHomeFacilityUpgrade(p, 'rest-room').success).toBe(false);
+    processLivingEconomy(p, [], { rng: () => 0.99 });
+    expect(p.housing?.assets?.lastRental?.maintenance).toBe(0);
+    expect(p.buffs).toEqual([]);
+    expect(applyHomeAssetAction(p, 'stop-rental').success).toBe(true);
+    expect(p.buffs).toEqual([]);
+    processLivingEconomy(p);
+    expect(p.buffs).toHaveLength(2);
+  });
+
+  it('increases rental value through two paid renovations and prevents free lease resale markups', () => {
+    const p = createHomeOwner(250);
+    expect(applyHomeAssetAction(p, 'renovate').success).toBe(true);
+    expect(applyHomeAssetAction(p, 'renovate').success).toBe(true);
+    expect(applyHomeAssetAction(p, 'renovate').success).toBe(false);
+    expect(p.stats.money).toBe(100);
+    const self = structuredClone(p);
+    expect(applyHomeAssetAction(self, 'sell').success).toBe(true);
+    expect(applyHomeAssetAction(p, 'rent-out').success).toBe(true);
+    processLivingEconomy(p, [], { rng: () => 0.99 });
+    expect(p.housing?.assets?.lastRental?.rent).toBe(5);
+    expect(applyHomeAssetAction(p, 'sell').success).toBe(true);
+    expect(p.stats.money).toBe(self.stats.money + 3);
   });
 
   it('registers owned-home identity asset events', () => {
@@ -244,19 +361,19 @@ describe('housing economy', () => {
     processLivingEconomy(player, effects, { rng: () => 0.99 });
 
     expect(player.stats.money).toBe(20);
-    expect(effects).toContain('住宿支出：标准公寓 -9K（核心城市）');
+    expect(effects).toContain('住宿支出：标准公寓 -¥9,000（核心城市）');
   });
 
   const cityPrices = [
-    { cityId: 'local-city', purchase: 120, mortgage: 60, sale: 90, rentalMove: 6 },
-    { cityId: 'regional-hub', purchase: 144, mortgage: 72, sale: 108, rentalMove: 7 },
-    { cityId: 'major-hub', purchase: 180, mortgage: 90, sale: 135, rentalMove: 9 },
-    { cityId: 'low-cost-city', purchase: 102, mortgage: 51, sale: 77, rentalMove: 5 },
+    { cityId: 'local-city', purchase: 1200, mortgage: 600, sale: 900, rentalMove: 6 },
+    { cityId: 'regional-hub', purchase: 1440, mortgage: 720, sale: 1080, rentalMove: 7 },
+    { cityId: 'major-hub', purchase: 1800, mortgage: 900, sale: 1350, rentalMove: 9 },
+    { cityId: 'low-cost-city', purchase: 1020, mortgage: 510, sale: 765, rentalMove: 5 },
   ] as const;
 
   describe.each(cityPrices)('housing prices in $cityId', ({ cityId, purchase, mortgage, sale, rentalMove }) => {
     it.each([false, true])('uses the city purchase price for two sale cycles (mortgaged: %s)', (mortgaged) => {
-      const player = createHomeOwner(600);
+      const player = createHomeOwner(6000);
       player.housing = { tier: 'basic-rental', movedAtRound: 0, cityId };
       expect(effectiveMoveCost('owned-home', cityId)).toBe(purchase);
 
@@ -265,7 +382,7 @@ describe('housing economy', () => {
         const bought = applyHousingChange(player, 'owned-home');
         expect(bought.success).toBe(true);
         expect(player.stats.money).toBe(balanceBefore - purchase);
-        expect(bought.message).toContain(`搬家成本 -${purchase}K`);
+        expect(bought.message).toContain(`搬家成本 -${formatMoney(purchase)}`);
         if (mortgaged) {
           expect(applyHomeAssetAction(player, 'mortgage').success).toBe(true);
           expect(player.housing?.assets?.mortgagePrincipal).toBe(mortgage);
@@ -273,8 +390,8 @@ describe('housing economy', () => {
         }
         const sold = applyHomeAssetAction(player, 'sell');
         expect(sold.success).toBe(true);
-        expect(sold.message).toContain(`售价 ${sale}K`);
-        expect(player.stats.money).toBe(600 - cycle * (purchase - sale));
+        expect(sold.message).toContain(`售价 ${formatMoney(sale)}`);
+        expect(player.stats.money).toBe(6000 - cycle * (purchase - sale));
         expect(player.housing?.assets).toBeUndefined();
       }
     });
@@ -287,7 +404,7 @@ describe('housing economy', () => {
       const rejected = applyHousingChange(player, 'owned-home');
 
       expect(rejected.success).toBe(false);
-      expect(rejected.message).toContain(`${purchase}K`);
+      expect(rejected.message).toContain(`${formatMoney(purchase)}`);
       expect(player).toEqual(before);
       player.stats.money = purchase;
       expect(applyHousingChange(player, 'owned-home').success).toBe(true);
@@ -302,7 +419,7 @@ describe('housing economy', () => {
 
       expect(result.success).toBe(true);
       expect(player.stats.money).toBe(20 - rentalMove);
-      expect(result.message).toContain(`搬家成本 -${rentalMove}K`);
+      expect(result.message).toContain(`搬家成本 -${formatMoney(rentalMove)}`);
     });
   });
 
@@ -334,18 +451,18 @@ describe('housing economy', () => {
 
     const renovate = applyHomeAssetAction(player, 'renovate');
     expect(renovate.success).toBe(true);
-    expect(player.stats.money).toBe(102);
+    expect(player.stats.money).toBe(62);
     expect(player.housing?.assets?.renovationLevel).toBe(1);
 
     const sell = applyHomeAssetAction(player, 'sell');
     expect(sell.success).toBe(true);
-    expect(player.housing?.tier).toBe('basic-rental');
+    expect(player.housing?.tier).toBe('shared-housing');
     expect(player.housing?.cityId).toBe('regional-hub');
     expect(player.housing?.assets).toBeUndefined();
-    expect(player.stats.money).toBe(152);
-    expect(sell.message).toContain('售价 122K');
-    expect(sell.message).toContain('清偿抵押 72K');
-    expect(sell.message).toContain('净入账 +50K');
+    expect(player.stats.money).toBe(106);
+    expect(sell.message).toContain('售价 ¥11.6万');
+    expect(sell.message).toContain('清偿抵押 ¥72,000');
+    expect(sell.message).toContain('净入账 +¥44,000');
   });
 
   it('credits the full sale price when there is no mortgage', () => {
@@ -355,9 +472,9 @@ describe('housing economy', () => {
 
     expect(result.success).toBe(true);
     expect(player.stats.money).toBe(100);
-    expect(result.message).toContain('售价 90K');
-    expect(result.message).toContain('清偿抵押 0K');
-    expect(result.message).toContain('净入账 +90K');
+    expect(result.message).toContain('售价 ¥90,000');
+    expect(result.message).toContain('清偿抵押 ¥0');
+    expect(result.message).toContain('净入账 +¥90,000');
   });
 
   it('settles the outstanding mortgage before crediting sale proceeds', () => {
@@ -369,9 +486,9 @@ describe('housing economy', () => {
     expect(result.success).toBe(true);
     expect(player.stats.money).toBe(130);
     expect(player.housing).toEqual({ tier: 'basic-rental', movedAtRound: 7, cityId: 'local-city' });
-    expect(result.message).toContain('售价 90K');
-    expect(result.message).toContain('清偿抵押 60K');
-    expect(result.message).toContain('净入账 +30K');
+    expect(result.message).toContain('售价 ¥90,000');
+    expect(result.message).toContain('清偿抵押 ¥60,000');
+    expect(result.message).toContain('净入账 +¥30,000');
   });
 
   it.each([
@@ -384,8 +501,8 @@ describe('housing economy', () => {
 
     expect(result.success).toBe(true);
     expect(player.stats.money).toBe(expectedBalance);
-    expect(result.message).toContain('清偿抵押 60K');
-    expect(result.message).toContain(`净入账 +${credited}K`);
+    expect(result.message).toContain('清偿抵押 ¥60,000');
+    expect(result.message).toContain(`净入账 +${formatMoney(credited)}`);
     if (credited < 30) expect(result.message).toContain('资金上限');
   });
 
@@ -400,7 +517,7 @@ describe('housing economy', () => {
 
     expect(result.success).toBe(false);
     expect(result.message).toContain('资金不足');
-    expect(result.message).toContain('36K');
+    expect(result.message).toContain('¥42,000');
     expect(player).toEqual(before);
   });
 
@@ -413,18 +530,18 @@ describe('housing economy', () => {
     expect(player.stats.money).toBe(0);
     expect(player.housing?.tier).toBe('basic-rental');
     expect(player.housing?.assets).toBeUndefined();
-    expect(result.message).toContain('清偿抵押 120K');
-    expect(result.message).toContain('净入账 -30K');
+    expect(result.message).toContain('清偿抵押 ¥12万');
+    expect(result.message).toContain('净入账 -¥30,000');
   });
 
   it('does not create money across repeated buy, mortgage, and sale cycles', () => {
-    const player = createHomeOwner(240);
+    const player = createHomeOwner(2400);
     player.housing = { tier: 'basic-rental', movedAtRound: 0, cityId: 'local-city' };
 
-    for (const expectedBalance of [210, 180]) {
+    for (const expectedBalance of [2100, 1800]) {
       expect(applyHousingChange(player, 'owned-home').success).toBe(true);
       expect(applyHomeAssetAction(player, 'mortgage').success).toBe(true);
-      expect(player.housing?.assets?.mortgagePrincipal).toBe(60);
+      expect(player.housing?.assets?.mortgagePrincipal).toBe(600);
       expect(applyHomeAssetAction(player, 'sell').success).toBe(true);
       expect(player.stats.money).toBe(expectedBalance);
       expect(player.housing?.assets).toBeUndefined();
@@ -432,30 +549,33 @@ describe('housing economy', () => {
   });
 
   it.each(['shared-housing', 'basic-rental', 'standard-apartment', 'high-end-apartment'] as const)(
-    'prevents discarding a mortgaged property by moving to %s',
+    'preserves the leased property and its mortgage while selecting %s',
     (targetTier) => {
       const player = createHomeOwner(200, 60);
       player.housing!.assets!.facilities.trainingRoom = 1;
-      player.housing!.assets!.rentalActive = true;
       const before = structuredClone(player);
-
       const result = applyHousingChange(player, targetTier);
-
       expect(result.success).toBe(false);
       expect(result.message).toContain('抵押');
-      expect(result.message).toContain('出售');
       expect(player).toEqual(before);
+      expect(applyHomeAssetAction(player, 'rent-out').success).toBe(true);
+      if (targetTier !== 'shared-housing') {
+        expect(applyHousingChange(player, targetTier).success).toBe(true);
+      }
+      expect(player.housing!.assets).toMatchObject({
+        rentalActive: true, rentalResidence: targetTier, mortgagePrincipal: 60, facilities: { trainingRoom: 1 },
+      });
+      expect(applyHomeAssetAction(player, 'stop-rental').success).toBe(true);
+      expect(player.housing?.assets?.mortgagePrincipal).toBe(60);
+      expect(player.housing?.assets?.rentalResidence).toBeUndefined();
     },
   );
 
-  it('still allows moving away from an unencumbered property', () => {
+  it('prevents a move from silently deleting a paid-off property', () => {
     const player = createHomeOwner(20);
-
-    const result = applyHousingChange(player, 'basic-rental');
-
-    expect(result.success).toBe(true);
-    expect(player.stats.money).toBe(14);
-    expect(player.housing?.tier).toBe('basic-rental');
+    const before = structuredClone(player);
+    expect(applyHousingChange(player, 'basic-rental').success).toBe(false);
+    expect(player).toEqual(before);
   });
 
   it('settles owned-home rental income and mortgage payment each week', () => {
@@ -480,9 +600,9 @@ describe('housing economy', () => {
 
     processLivingEconomy(player, effects, { rng: () => 0.99 });
 
-    expect(player.stats.money).toBe(25);
-    expect(effects).toContain('房产出租收入 +3K');
-    expect(effects).toContain('房产抵押还款 -4K');
+    expect(player.stats.money).toBe(28);
+    expect(effects).toContain('房产出租收入 +¥4,000');
+    expect(effects).toContain('房产抵押还款 -¥4,000');
     expect(player.housing?.assets?.mortgagePrincipal).toBe(56);
     expect(housingEventTags(player)).toEqual(expect.arrayContaining(['housing-city-low-cost-city', 'housing-rented-out', 'housing-mortgaged']));
   });
@@ -496,12 +616,12 @@ describe('housing economy', () => {
     processLivingEconomy(player, firstWeek, { rng: () => 0.99 });
     expect(player.stats.money).toBe(43);
     expect(player.housing?.assets?.mortgagePrincipal).toBe(2);
-    expect(firstWeek).toContain('房产抵押还款 -4K');
+    expect(firstWeek).toContain('房产抵押还款 -¥4,000');
 
     processLivingEconomy(player, secondWeek, { rng: () => 0.99 });
     expect(player.stats.money).toBe(38);
     expect(player.housing?.assets?.mortgagePrincipal).toBe(0);
-    expect(secondWeek).toContain('房产抵押还款 -2K');
+    expect(secondWeek).toContain('房产抵押还款 -¥2,000');
     expect(secondWeek).toContain('房产抵押已还清');
     expect(housingEventTags(player)).not.toContain('housing-mortgaged');
 
@@ -523,10 +643,10 @@ describe('housing economy', () => {
 
     expect(player.stats.money).toBe(0);
     expect(player.housing?.assets?.mortgagePrincipal).toBe(principal);
-    expect(effects).not.toContain('房产抵押还款 -4K');
-    if (paid > 0) expect(effects).toContain(`房产抵押还款 -${paid}K`);
+    expect(effects).not.toContain('房产抵押还款 -¥4,000');
+    if (paid > 0) expect(effects).toContain(`房产抵押还款 -${formatMoney(paid)}`);
     else expect(effects.some((effect) => effect.startsWith('房产抵押还款 -'))).toBe(false);
-    expect(effects).toContain(`资金不足，房产抵押本周少还 ${4 - paid}K，剩余本金 ${principal}K`);
+    expect(effects).toContain(`资金不足，房产抵押本周少还 ${formatMoney(4 - paid)}，剩余本金 ${formatMoney(principal)}`);
   });
 
   it('clears only the remaining principal when selling after a weekly repayment', () => {
@@ -537,12 +657,12 @@ describe('housing economy', () => {
 
     expect(result.success).toBe(true);
     expect(player.stats.money).toBe(77);
-    expect(result.message).toContain('清偿抵押 56K');
-    expect(result.message).toContain('净入账 +34K');
+    expect(result.message).toContain('清偿抵押 ¥56,000');
+    expect(result.message).toContain('净入账 +¥34,000');
     expect(player.housing?.assets).toBeUndefined();
   });
 
-  it('replaces normal housing rent with temporary venue costs during away tournament weeks', () => {
+  it('applies temporary recovery without billing for the stay again on away tournament weeks', () => {
     const player = initPlayer({
       name: 'AwayEvent',
       traitIds: ['aim-god', 'tactical-mind', 'ice-cold'],
@@ -566,11 +686,11 @@ describe('housing economy', () => {
 
     processLivingEconomy(player, effects, { rng: () => 0.99 });
 
-    expect(player.stats.money).toBe(33);
+    expect(player.stats.money).toBe(40);
     expect(player.volatile.fatigue).toBe(19);
     expect(player.stress).toBe(20);
-    expect(effects).toContain('异地赛事临时驻地：Hangzhou -7K');
-    expect(effects).not.toContain('生活费支出 -1K');
+    expect(effects.join('')).not.toContain('异地赛事临时驻地');
+    expect(effects).not.toContain('生活费支出 -¥1,000');
     expect(effects.some((effect) => effect.startsWith('住宿支出：'))).toBe(false);
     expect(player.tags).toEqual(expect.arrayContaining(['travel-away', 'travel-city', 'travel-cross-region']));
   });
@@ -600,13 +720,13 @@ describe('housing economy', () => {
     processLivingEconomy(player, effects, { rng: () => 0.99 });
 
     expect(player.stats.money).toBe(35);
-    expect(effects).toContain('生活费支出 -1K');
-    expect(effects).toContain('住宿支出：普通租房 -4K（区域中心）');
+    expect(effects).toContain('生活费支出 -¥1,000');
+    expect(effects).toContain('住宿支出：普通租房 -¥4,000（区域中心）');
     expect(effects.some((effect) => effect.startsWith('异地赛事临时驻地：'))).toBe(false);
     expect(player.tags).not.toEqual(expect.arrayContaining(['travel-away']));
   });
 
-  it('pauses owned-home income during cross-region tournament travel while keeping asset obligations', () => {
+  it('preserves personal rental income and mortgage during a club-funded trip', () => {
     const player = initPlayer({
       name: 'TravelingOwner',
       traitIds: ['aim-god', 'tactical-mind', 'ice-cold'],
@@ -625,8 +745,8 @@ describe('housing economy', () => {
     };
     player.team = {
       clubId: 'club-iron-wolves',
-      name: '铁狼',
-      tag: 'IW',
+      name: '黑砧',
+      tag: 'ANV',
       region: '欧洲',
       tier: 'semi-pro',
       monthlySalary: 30,
@@ -649,15 +769,15 @@ describe('housing economy', () => {
 
     processLivingEconomy(player, effects, { rng: () => 0.99 });
 
-    expect(player.stats.money).toBe(34);
+    expect(player.stats.money).toBe(51);
     expect(player.volatile.fatigue).toBe(19);
     expect(player.stress).toBe(20);
-    expect(effects).toContain('异地赛事临时驻地：Hangzhou -8K');
-    expect(effects).toContain('异地赛事：房产出租收入暂停');
-    expect(effects).toContain('房产抵押还款 -4K');
-    expect(effects).toContain('房产设施维护 -4K');
+    expect(effects.join('')).not.toContain('异地赛事临时驻地');
+    expect(effects).toContain('房产出租收入 +¥5,000');
+    expect(effects).toContain('房产抵押还款 -¥4,000');
+    expect(player.housing?.assets?.lastRental).toMatchObject({ rent: 5, accommodation: 0, living: 0, repayment: 4, travel: true, net: 1 });
     expect(effects.some((effect) => effect.startsWith('房产设施加成：'))).toBe(false);
-    expect(effects).not.toContain('房产出租收入 +4K');
+    expect(player.housing?.lastCost).toMatchObject({ net: 1, rent: 5 });
   });
 
   it('exposes tournament travel tags and travel recovery events', () => {

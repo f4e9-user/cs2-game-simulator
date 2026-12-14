@@ -1,14 +1,9 @@
 import type { Player } from '../types.js';
 import {
   LEGEND_FAME_THRESHOLD,
-  MAX_ROUNDS,
+  careerRounds,
   STRESS_GRACE_ROUNDS,
 } from './constants.js';
-
-function hasGrandSlam(player: Player): boolean {
-  const series = player.championshipSeries ?? {};
-  return (series.pgl ?? 0) > 0 && (series.blast ?? 0) > 0 && (series.major ?? 0) > 0;
-}
 
 export function checkEnding(player: Player, endRun: boolean, endReason?: string): string | undefined {
   if (endRun) return endReason ?? 'career_ended';
@@ -23,11 +18,19 @@ export function checkEnding(player: Player, endRun: boolean, endReason?: string)
   if (player.tags.includes('injury-prone') && player.stats.constitution <= 0) {
     return 'injury_ended_career';
   }
-  if (player.round >= MAX_ROUNDS) {
+  if (player.round >= careerRounds(player)) {
     const isProPlus = player.stage === 'pro';
     const isSemiProPlus = ['second', 'pro'].includes(player.stage);
+    // Winner tags expire after 72 weeks. Trophies earned earlier in the career
+    // still count, while tag-only saves from older versions remain valid.
+    const series = player.championshipSeries ?? {};
+    const wonMajor = (player.tierChampionships?.major ?? 0) > 0 || (series.major ?? 0) > 0 ||
+      player.tags.includes('major-champion');
+    const wonTournament = (player.tournamentChampionships ?? 0) > 0 ||
+      player.tags.includes('tournament-winner');
+    const hasGrandSlam = wonMajor && (series.pgl ?? 0) > 0 && (series.blast ?? 0) > 0;
     if (!player.everHadTeam && (player.fame ?? 0) >= 70 &&
-        player.tags.includes('tournament-winner') &&
+        wonTournament &&
         isSemiProPlus) {
       return 'free-agent-legend';
     }
@@ -36,8 +39,8 @@ export function checkEnding(player: Player, endRun: boolean, endReason?: string)
         (player.contractRenewals ?? 0) >= 3) {
       return 'loyal-veteran';
     }
-    if (isProPlus && (player.fame ?? 0) >= LEGEND_FAME_THRESHOLD && hasGrandSlam(player)) return 'legend';
-    if (isSemiProPlus && player.tags.includes('major-champion')) return 'champion';
+    if (isProPlus && (player.fame ?? 0) >= LEGEND_FAME_THRESHOLD && hasGrandSlam) return 'legend';
+    if (isSemiProPlus && wonMajor) return 'champion';
     return 'retired_on_top';
   }
   if (player.stage === 'retired') return 'quiet_exit';

@@ -1,5 +1,6 @@
 import type { Loan, Player } from '../types.js';
 import { applyMoneyTransaction } from './money.js';
+import { clearBrokeTagIfFunded } from './tags.js';
 import { uuid } from './utils.js';
 
 const BANK_LOAN_TERMS: Record<number, number> = {
@@ -62,6 +63,7 @@ export function applyForLoan(
 
   player.loans = [...(player.loans ?? []), loan];
   applyMoneyTransaction(player, amount);
+  clearBrokeTagIfFunded(player);
 
   return { success: true, loan };
 }
@@ -95,6 +97,7 @@ export function applyFriendLoan(player: Player, amount: number): { success: bool
 
   player.loans = [...(player.loans ?? []), loan];
   applyMoneyTransaction(player, amount);
+  clearBrokeTagIfFunded(player);
 
   return { success: true, loan };
 }

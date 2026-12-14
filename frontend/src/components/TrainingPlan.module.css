@@ -1,0 +1,67 @@
+.planner {
+  display: grid;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 13px;
+}
+.planner p, .planner ol { margin: 0; padding: 0; }
+.planner p, .planner li span, .planner > span { color: var(--fg-2); font-size: 12px; }
+.planner li, .row, .toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.planner li { padding-block: 4px; }
+.planner li select, .planner li b { min-width: 0; flex: 1; }
+.planner li select {
+  padding: 6px;
+  background: var(--row);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 5px;
+}
+.planner li button { font-size: 20px; min-width: 25px; }
+.link {
+  background: transparent;
+  color: var(--ability);
+  border: 0;
+  padding: 2px;
+  font-size: 13px;
+}
+.toolbar { margin: 10px 0; }
+.toolbar button { flex: 1; white-space: nowrap; padding-inline: 4px; font-size: 13px; }
+.presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.presets button {
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  background: var(--row);
+  color: var(--fg-2);
+  border-radius: 5px;
+  font-size: 12px;
+}
+.presets button[aria-pressed=true] { border-color: var(--ability); color: var(--ability); }
+.planner button:disabled, .toolbar button:disabled { color: var(--fg-2); opacity: .7; cursor: not-allowed; }
+.feedback { color: var(--fg-1); font-size: 13px; margin: 10px 0; overflow-wrap: anywhere; }
+.feedback[role=alert] { color: var(--danger); }
+.ladder {
+  background: var(--row);
+  border-radius: 7px;
+  padding: 9px 11px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ladder summary { cursor: pointer; color: var(--fg-1); }
+.ladder summary strong { color: var(--ability); font-variant-numeric: tabular-nums; }
+.ladder .gain { color: var(--success); }
+.ladder .loss { color: var(--danger); }
+.ladder p { margin: 4px 0 0; color: var(--fg-2); font-size: 12px; }
+.bands { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 8px 0; }
+.bands > div { display: grid; border-left: 2px solid var(--border); padding-left: 7px; }
+.bands span { color: var(--fg-1); font-size: 12px; }
+@media (max-width: 768px) {
+  .planner button, .planner select { min-height: 40px; }
+}

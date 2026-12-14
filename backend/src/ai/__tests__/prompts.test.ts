@@ -135,6 +135,19 @@ function mockBackground(): Background {
 }
 
 describe('buildNarrativePrompt', () => {
+  it.each([true, false])('does not turn an ordinary choice into a match result (success=%s)', success => {
+    const prompt = buildNarrativePrompt({
+      player: mockPlayer(),
+      eventTitle: '报名后的目标',
+      choiceLabel: '按练兵打',
+      baseNarrative: '你们把训练目标拆成几个重点。',
+      success,
+    });
+    expect(prompt).toContain(success ? '行动奏效' : '行动未奏效');
+    expect(prompt).not.toMatch(/结果：(胜利|失败)/);
+    expect(prompt).toContain('不得新增比赛');
+  });
+
   it('includes trait context in normal branch', () => {
     const prompt = buildNarrativePrompt(
       {
@@ -254,8 +267,8 @@ describe('buildSocialFeedPrompt', () => {
       mockPlayer({
         team: {
           clubId: 'iron-wolves',
-          name: '铁狼',
-          tag: 'IW',
+          name: '黑砧',
+          tag: 'ANV',
           region: 'CN',
           tier: 'semi-pro',
           monthlySalary: 20,
@@ -308,8 +321,8 @@ describe('buildSocialFeedPrompt', () => {
       [] as LeaderboardTeam[],
     );
 
-    expect(prompt).toContain('赛博学院 在「Academy League Season 4 决赛」夺冠/晋级');
+    expect(prompt).toContain('赛博学院 在「Academy League Season 4 决赛」获胜');
     expect(prompt).toContain('禁止用当前战队改写旧赛事');
-    expect(prompt).not.toContain('铁狼 在「Academy League Season 4 决赛」');
+    expect(prompt).not.toContain('黑砧 在「Academy League Season 4 决赛」');
   });
 });

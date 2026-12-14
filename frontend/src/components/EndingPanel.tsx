@@ -1,7 +1,16 @@
+'use client';
+
+import { calendarYear, dateAt, dateLabel, planDays, roundDate } from '../../../shared/calendar';
+import { RetirementBalance } from './FinancePanel';
+import { formatMoney } from '@/lib/format';
+import { LifeArchive } from './DevelopmentPanel';
+import { CareerMemories } from './CareerLife';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { TIER_LABELS as CLUB_TIERS } from '@/lib/clubApplication';
 import type { Player, RoundResult, Trait } from '@/lib/types';
 import { formatEnding, STAGE_LABELS, STAT_LABELS, formatTag } from '@/lib/format';
-import { buildCareerReview } from '@/lib/careerReview';
+import { buildCareerReview, careerEndDate, careerHistory } from '@/lib/careerReview';
 
 const TIER_LABELS: Record<string, string> = {
   c: 'C 级赛事',
@@ -42,24 +51,27 @@ interface Props {
   traits: Trait[];
   ending?: string;
   history?: RoundResult[];
-  showAllHistory?: boolean;
 }
 
-export function EndingPanel({ player, traits, ending, history, showAllHistory = false }: Props) {
+export function EndingPanel({ player, traits, ending, history }: Props) {
+  const [historyScope, setHistoryScope] = useState('recent');
+  const timeline = useMemo(() => careerHistory(history ?? []), [history]);
+  const seasons = [...new Set(timeline.map((entry) => entry.year))];
+  const visible = historyScope === 'recent' ? timeline.slice(0, 8)
+    : historyScope === 'all' ? timeline : timeline.filter((entry) => entry.year === Number(historyScope));
   const playerTraits = player.traits
     .map((id) => traits.find((t) => t.id === id))
     .filter((t): t is Trait => Boolean(t));
 
   const visibleTags = player.tags.filter((tag) => !tag.endsWith('-cd'));
 
-  const totalRounds = player.round;
-  const years = player.year ?? 1;
-  const weeks = player.week ?? 1;
+  const { year, week } = careerEndDate(player, ending, history?.at(-1));
+  const day = !ending || ending === 'voluntary_retirement' ? player.day : planDays(year, week);
+  const careerDays = 1 + (dateAt(year, week, day).getTime() - dateAt(1, 1).getTime()) / 86_400_000;
 
   const isLegend = ending === 'legend';
-  const isChampion = ending === 'champion' || ending === 'retired_on_top';
-  const careerReview = buildCareerReview(player, ending);
-  const recentHistory = (showAllHistory ? [...(history ?? [])] : (history ?? []).slice(-8)).reverse();
+  const isChampion = ending === 'champion';
+  const careerReview = buildCareerReview(player, ending, history);
 
   return (
     <div className="ending-panel-rich">
@@ -88,37 +100,54 @@ export function EndingPanel({ player, traits, ending, history, showAllHistory = 
         </div>
       </div>
 
+      {!!player.life?.legacy?.length && <section className="ending-section">
+        <h3 className="ending-section-title">留下的印记</h3>
+        <div className="ending-tags-list">
+          {player.life.legacy.map(item => <span key={item} className="ending-tag-chip gold">{item}</span>)}
+        </div>
+      </section>}
+      <CareerMemories player={player} includeLegacy={false}/>
+
       {/* Career timeline */}
       <div className="ending-section">
         <div className="ending-section-title">生涯轨迹</div>
         <div className="ending-timeline-row">
           <div className="ending-timeline-cell">
-            <div className="ending-tl-val">Y{years} W{weeks}</div>
+            <div className="ending-tl-val">{dateLabel(year, week, day)}</div>
             <div className="ending-tl-label">结束时间</div>
           </div>
           <div className="ending-timeline-sep" />
           <div className="ending-timeline-cell">
-            <div className="ending-tl-val">{totalRounds}</div>
-            <div className="ending-tl-label">总回合数</div>
+            <div className="ending-tl-val">{careerDays.toLocaleString('zh-CN')}</div>
+            <div className="ending-tl-label">生涯天数</div>
           </div>
           <div className="ending-timeline-sep" />
           <div className="ending-timeline-cell">
-            <div className="ending-tl-val">{STAGE_LABELS[player.careerPeaks?.highestStage ?? player.stage]}</div>
+            <div className="ending-tl-val">{careerReview.highestStage ? STAGE_LABELS[careerReview.highestStage] : '暂无记录'}</div>
             <div className="ending-tl-label">最高阶段</div>
           </div>
         </div>
       </div>
 
-      {recentHistory.length > 0 && (
+      {timeline.length > 0 && (
         <div className="ending-section">
-          <div className="ending-section-title">事件历史</div>
-          <div className="timeline-list">
-            {recentHistory.map((r) => (
-              <div key={`${r.round}-${r.eventId}`} className="timeline-row">
+          <div className="ending-section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <span>事件历史 · {visible.length} / {timeline.length} 条</span>
+            {timeline.length > 8 && (
+              <select aria-label="筛选生涯事件" className="ghost-button" value={historyScope} onChange={(event) => setHistoryScope(event.target.value)}>
+                <option value="recent">最近 8 条</option>
+                {seasons.map((season) => <option key={season} value={season}>{calendarYear(season)} 年</option>)}
+                <option value="all">全部事件</option>
+              </select>
+            )}
+          </div>
+          <div className="timeline-list" key={historyScope} style={{ maxHeight: '60vh' }}>
+            {visible.map(({ result: r, number, year, week }) => (
+              <div key={number} className="timeline-row">
                 <div className="timeline-top">
-                  <span className="timeline-round">R{r.round}</span>
+                  <span className="timeline-round">{dateLabel(year, week, r.playedDate?.day ?? r.matchDay)} · #{number}</span>
                   <span className={`timeline-result ${r.success ? 'up' : 'down'}`}>
-                    {r.eventType === 'match' ? (r.success ? '胜' : '负') : (r.success ? '成功' : '失败')}
+                    {r.choiceId === 'forfeit-injury' ? '退赛' : r.eventType === 'match' ? (r.success ? '胜' : '负') : (r.success ? '成功' : '失败')}
                   </span>
                   <span className="timeline-title">{r.eventTitle}</span>
                 </div>
@@ -130,17 +159,20 @@ export function EndingPanel({ player, traits, ending, history, showAllHistory = 
         </div>
       )}
 
+      {player.development && <div className="ending-section"><LifeArchive player={player} /></div>}
+
       {/* Resources */}
       <div className="ending-section">
         <div className="ending-section-title">关键数值</div>
+        {(player.economy || player.investment) && <RetirementBalance player={player} />}
         <div className="ending-resources-row">
           <div className="ending-resource-cell">
             <div className="ending-resource-val fame">{player.fame ?? 0}</div>
-            <div className="ending-resource-label">人气</div>
+            <div className="ending-resource-label">竞技声望</div>
           </div>
           <div className="ending-resource-cell">
             <div className="ending-resource-val money">
-              {Math.round(player.stats.money)}K
+              {formatMoney(player.stats.money)}
             </div>
             <div className="ending-resource-label">资金</div>
           </div>
@@ -155,7 +187,7 @@ export function EndingPanel({ player, traits, ending, history, showAllHistory = 
 
       {/* Core stats */}
       <div className="ending-section">
-        <div className="ending-section-title">隐藏五维</div>
+        <div className="ending-section-title">{player.development ? "生涯结束时的能力" : "隐藏五维"}</div>
         <div className="ending-stats-list">
           {CORE_STATS.map((key) => {
             const val = player.stats[key] ?? 0;
@@ -190,17 +222,17 @@ export function EndingPanel({ player, traits, ending, history, showAllHistory = 
                   {player.team.name} [{player.team.tag}]
                 </span>
                 <span className="badge success" style={{ fontSize: 10 }}>
-                  {player.team.tier.toUpperCase()}
+                  {CLUB_TIERS[player.team.tier]}
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 12, fontSize: 11, color: 'var(--fg-2)' }}>
                 <span>{player.team.region}</span>
-                <span>加入于第 {player.team.joinedRound} 回合</span>
-                <span>效力 {player.round - player.team.joinedRound} 回合</span>
+                <span>{roundDate(player.team.joinedRound + 1, false, player)} 加入</span>
+                <span>{player.round > player.team.joinedRound ? `效力 ${player.round - player.team.joinedRound} 周` : '效力不足一周'}</span>
               </div>
-              {player.teamCareer && (
+              {!!player.teamCareer?.longestTeamRounds && (
                 <div style={{ fontSize: 11, color: 'var(--fg-2)' }}>
-                  最长效力 {player.teamCareer.longestTeamRounds} 回合
+                  最长效力 {player.teamCareer.longestTeamName} {player.teamCareer.longestTeamRounds} 周
                 </div>
               )}
               {(player.contractRenewals ?? 0) > 0 && (
@@ -211,18 +243,21 @@ export function EndingPanel({ player, traits, ending, history, showAllHistory = 
             </div>
           </div>
         </div>
-      ) : player.everHadTeam ? (
+      ) : player.everHadTeam || player.teamCareer?.longestTeamRounds ? (
         <div className="ending-section">
           <div className="ending-section-title">战队历史</div>
           <div style={{ fontSize: 12, color: 'var(--fg-2)' }}>
-            曾签约战队，退役时为自由人
+            曾签约俱乐部，退役时{player.amateur ? '效力于业余队「' + player.amateur.name + '」' : '未签约'}
+            {!!player.teamCareer?.longestTeamRounds && (
+              <div>最长效力 {player.teamCareer.longestTeamName} {player.teamCareer.longestTeamRounds} 周</div>
+            )}
           </div>
         </div>
       ) : (
         <div className="ending-section">
           <div className="ending-section-title">战队历史</div>
           <div style={{ fontSize: 12, color: 'var(--fg-2)' }}>
-            全程自由人，从未签约任何战队
+            未签约俱乐部{player.amateur ? ' · ' + player.amateur.name + '（业余队）' : player.tournamentParticipations ? ' · 随业余队出赛' : ''}
           </div>
         </div>
       )}
@@ -242,14 +277,14 @@ export function EndingPanel({ player, traits, ending, history, showAllHistory = 
         <div className="ending-champ-list">
           {CHAMPIONSHIP_TIER_ORDER.map((tier) => (
             <span key={tier} className="ending-champ-chip">
-              {TIER_LABELS[tier]} ×{player.tierChampionships?.[tier] ?? 0}
+              {TIER_LABELS[tier]}冠军 ×{player.tierChampionships?.[tier] ?? 0}
             </span>
           ))}
         </div>
         <div className="ending-champ-list">
           {S_SERIES_ORDER.map((series) => (
             <span key={series} className="ending-champ-chip">
-              {S_SERIES_LABELS[series]} ×{player.championshipSeries?.[series] ?? 0}
+              {S_SERIES_LABELS[series]} 冠军 ×{player.championshipSeries?.[series] ?? 0}
             </span>
           ))}
         </div>

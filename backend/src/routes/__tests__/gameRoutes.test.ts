@@ -1,15 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import app from '../../index.js';
 import { RULES_META } from '../../engine/constants.js';
+import { generateTeamOffer, joinTeamFromOffer, renewalQuote } from '../../engine/club.js';
+import { directorOptions } from '../../engine/worldDirector.js';
 import { activateClubRuntime } from '../../engine/worldClubs.js';
 import { buildYearTournaments } from '../../data/tournaments.js';
+import { getEventById } from '../../data/events/index.js';
+import { applyChoice, createSession, initPlayer } from '../../engine/gameEngine.js';
+import { buildRoleDebug } from '../../engine/debugPayload.js';
+import { buildSessionPayload } from '../../engine/insights/index.js';
+import { checkTournamentPromotion } from '../../engine/stages.js';
+import { toPublicEvent } from '../../engine/events.js';
+import { FRAME_PREFIX } from '../../storage/sessionCodec.js';
+import { SessionRepo } from '../../storage/d1.js';
+import type { WeeklyChoiceResponse, WeeklySessionView } from '../../../../shared/types.js';
+import { canWithdrawTournament, withdrawalPenalties } from '../../../../shared/tournamentWithdrawal.js';
 import type { Env, GameSession, RoundResult } from '../../types.js';
 
 class MemoryStatement {
   private values: unknown[] = [];
 
   constructor(
-    private readonly sessions: Map<string, GameSession>,
+    private readonly sessions: Map<string, string>,
     private readonly query: string,
   ) {}
 
@@ -20,18 +32,13 @@ class MemoryStatement {
 
   async run(): Promise<object> {
     if (this.query.includes('INSERT INTO sessions')) {
-      for (const data of this.values) {
-        if (typeof data !== 'string') continue;
-        try {
-          const session = JSON.parse(data) as Partial<GameSession>;
-          if (typeof session.id === 'string' && session.player) {
-            this.sessions.set(session.id, session as GameSession);
-            break;
-          }
-        } catch {
-          // Non-JSON bind values include id/name/stage fields.
-        }
-      }
+      this.sessions.set(String(this.values[0]), String(this.values[6]));
+    } else if (this.query.includes('UPDATE sessions')) {
+      const [header, , , id, , expected] = this.values.map(String);
+      const previous = this.sessions.get(id!);
+      if (!previous?.startsWith(expected!)) return { meta: { changes: 0 } };
+      this.sessions.set(id!, header + previous.slice(expected!.length - 1));
+      return { meta: { changes: 1 } };
     }
     return {};
   }
@@ -40,7 +47,9 @@ class MemoryStatement {
     if (this.query.includes('SELECT data FROM sessions WHERE id = ?')) {
       const id = this.values[0];
       const session = typeof id === 'string' ? this.sessions.get(id) : undefined;
-      return session ? ({ data: JSON.stringify(session) } as T) : null;
+      if (!session) return null;
+      const justHeader = this.query.includes('SELECT CASE') && session.startsWith(FRAME_PREFIX);
+      return { data: justHeader ? session.slice(0, session.indexOf('\n')) : session } as T;
     }
     return null;
   }
@@ -51,7 +60,7 @@ class MemoryStatement {
 }
 
 function makeEnv(): Env {
-  const sessions = new Map<string, GameSession>();
+  const sessions = new Map<string, string>();
   return {
     DB: {
       prepare(query: string) {
@@ -110,6 +119,384 @@ describe('game routes', () => {
 
     expect(res.status).toBe(200);
     expect(body).toEqual(RULES_META);
+  });
+
+  describe('life story and development', () => {
+    const base = 'https://localhost/api/game';
+    const post = (body: unknown, token?: string) => ({
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    const start = (env: Env, lifeStory: unknown = { mode: 'career', roll: 8 }) =>
+      app.request(`${base}/start`, post({
+        name: '南风', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], lifeStory,
+      }), env, makeExecutionContext());
+    const expectPrivateTalent = (payload: unknown) => {
+      expect(JSON.stringify(payload)).not.toMatch(/"(?:talent|ceilings|peakAge)":/);
+    };
+
+    it('checks the token and week before a career decision or routine and keeps public opinion private', async () => {
+      const env = makeEnv();
+      const opened = await (await start(env)).json() as GameSession & { sessionId:string };
+      const url = base + '/' + opened.sessionId;
+      const repo = new SessionRepo(env.DB);
+      const saved = (await repo.load(opened.sessionId))!;
+      saved.sentiment = 18;
+      await repo.save(saved);
+      const send = (endpoint: string, body: unknown, token = opened.apiToken) =>
+        app.request(url + '/' + endpoint,post(body,token),env,makeExecutionContext());
+      const command = {domain:'life',command:{type:'goal',id:'prove',round:0}};
+      expect((await send('career',command,'bad-token')).status).toBe(401);
+      expect((await send('career',{...command,command:{...command.command,round:1}})).status).toBe(409);
+      expect((await send('action?view=weekly',{actionId:'action-fitness',round:1})).status).toBe(409);
+      expect((await send('replay-last-week-actions',{round:1})).status).toBe(409);
+      const chosen=await send('career',command);
+      expect(chosen.status).toBe(200);
+      expect(await chosen.json()).toMatchObject({player:{life:{goal:{id:'prove',season:1}}}});
+      expect((await send('career',command)).status).toBe(400);
+      expect((await send('action?view=weekly',{actionId:'action-fitness',round:0})).status).toBe(200);
+      expect((await repo.load(saved.id))?.sentiment).toBe(18);
+      for(const suffix of ['', '?view=weekly']) {
+        const response=await app.request(url+suffix,{},env);
+        expect(await response.json()).not.toHaveProperty('sentiment');
+      }
+    });
+
+    it('authenticates the world view and previews a public roster without advancing the save', async () => {
+      const env = makeEnv();
+      const opened = await (await start(env)).json() as GameSession & { sessionId: string };
+      const url = base + '/' + opened.sessionId;
+      const repo = new SessionRepo(env.DB);
+      const saved = await repo.load(opened.sessionId);
+      const view = (token: string) => app.request(url + '?view=world', {
+        headers: { authorization: 'Bearer ' + token },
+      }, env);
+      expect((await view('bad-token')).status).toBe(401);
+      const response = await view(opened.apiToken);
+      expect(response.status).toBe(200);
+      const body = await response.json() as import('../../../../shared/worldOverview.js').WorldOverview;
+      expect(body.watchlist).toHaveLength(8);
+      expect(body.clubs['club-starforge']?.roster).toHaveLength(7);
+      expectPrivateTalent(body);
+      expect(JSON.stringify(body)).not.toMatch(/"(?:stats|apiToken|player|history|growthSpent|sentiment)":/);
+      expect(await repo.load(opened.sessionId)).toEqual(saved);
+      const weekly = await app.request(url + '?view=weekly', {}, env);
+      expect(await weekly.json()).not.toHaveProperty('clubs');
+    });
+
+    it('returns only released league posts, distinct from the model feed and private yearly records', async () => {
+      const env = makeEnv();
+      const repo = new SessionRepo(env.DB);
+      const opened = await (await start(env)).json() as GameSession & {sessionId: string};
+      const saved = (await repo.load(opened.sessionId))!;
+      const posts = [{id:'mic', kind:'interview' as const, role:'职业选手' as const, author:'新秀',
+        season:1, week:1, text:'今晚和队友吃饭。'}];
+      saved.worldClubs!.media = { posts };
+      saved.worldClubs!.annualRanking = { season:1, records:{}, played:['private-draw-id'], history:[] };
+      await repo.save(saved);
+      const url = base + '/' + opened.sessionId;
+      const media = (token:string) => app.request(url + '?view=media', {
+        headers:{authorization:'Bearer ' + token},
+      }, env);
+      expect((await media('invalid')).status).toBe(401);
+      expect(await (await media(opened.apiToken)).json()).toEqual({posts});
+      expect(await (await media(opened.apiToken)).json()).toEqual({posts});
+      expect((await (await app.request(url,{},env)).text())).not.toMatch(/private-draw-id|今晚和队友吃饭/);
+      expect(await repo.load(saved.id)).toEqual(saved);
+    });
+
+    it('keeps private club accounts and unresolved owner plans out of every player view and old offers', async () => {
+      const env = makeEnv();
+      const repo = new SessionRepo(env.DB);
+      const opened = (await (await start(env)).json()) as GameSession & { sessionId: string };
+      const url = base + '/' + opened.sessionId;
+      const saved = (await repo.load(opened.sessionId))!;
+      const own = 'club-meteor-prime';
+      const other = 'club-titan-corp';
+      saved.player.stage = 'pro';
+      saved.player = joinTeamFromOffer(saved, saved.player, generateTeamOffer(own, saved), {
+        contractDispute: false,
+      });
+      const s = activateClubRuntime(saved, other, 'test');
+      const pool = s.worldClubs!;
+      for (const club of Object.values(pool.runtimeByClubId)) {
+        Object.assign(club.business!, { season: 1, transferBudget: 7654321, reason: '内部财报专用字段' });
+      }
+      pool.league = {
+        season: 1,
+        regions: [],
+        ownerReview: { season: 2, orgId: other, clubId: other },
+        closures: [
+          {
+            season: 1,
+            clubId: 'seat',
+            orgId: 'former',
+            name: '旧队',
+            tier: 'pro',
+            region: '欧洲',
+            balance: -4567891,
+            successorId: 'new',
+            successorName: '新队',
+            successorTier: 'semi-pro',
+            successorRegion: '欧洲',
+          },
+        ],
+      };
+      s.player.pendingOffer = Object.assign(generateTeamOffer(other, s), { capital: 1234567 });
+      const legacy = {
+        id: 'business:2:0',
+        eventId: 'business:2:0',
+        type: 'broadcast' as const,
+        title: '联赛动态',
+        narrative: '旧队 公布新赛季预算。老板注资 7654321 元救急。',
+        createdAt: '2026-12-14',
+      };
+      s.weeklyNews = [legacy];
+      const quote = renewalQuote(s);
+      await repo.save(s);
+      const visible = (body: unknown) => {
+        expect(JSON.stringify(body)).not.toMatch(
+          /"(?:business|ownerCapital|ownerReview|transferBudget|payroll|budget|capital|deficitYears)":|7654321|4567891|1234567|内部财报专用字段/,
+        );
+      };
+      visible(buildSessionPayload(s, { player: s.player, weeklyNews: s.weeklyNews, worldClubs: s.worldClubs }));
+      visible(directorOptions(s));
+      const auth = { headers: { authorization: 'Bearer ' + s.apiToken } };
+      for (const path of ['', '?view=weekly', '?view=play', '?view=world', '/clubs', '/social-feed']) {
+        const response = await app.request(url + path, auth, env, makeExecutionContext());
+        expect(response.status).toBe(200);
+        const data = (await response.json()) as GameSession & { league?: { closures: { name: string }[] } };
+        visible(data);
+        if (path === '?view=world') expect(data.league?.closures[0]?.name).toBe('旧队');
+        if (!path || path === '?view=weekly') {
+          expect(data.player.management?.renewalEstimate).toBe(quote);
+          expect(data.player.pendingOffer?.monthlySalary).toBe(s.player.pendingOffer.monthlySalary);
+          expect(data.weeklyNews?.[0]?.narrative).toContain('追加了投入');
+        }
+      }
+      visible(await (await app.request(base + '/meta/clubs', {}, env)).json());
+      const debug = await app.request('https://localhost/api/debug/sessions/' + s.id, {}, env);
+      expect(debug.status).toBe(200);
+      visible(await debug.json());
+      const reread = (await repo.load(s.id))!;
+      expect(reread.worldClubs!.runtimeByClubId[other]!.business!.transferBudget).toBe(7654321);
+      expect(reread.worldClubs!.league?.ownerReview).toEqual(pool.league.ownerReview);
+      expect(reread.player.management?.budget).toBeDefined();
+      expect(reread.weeklyNews![0]).toEqual(legacy);
+      const end = await app.request(url + '/end-career', post({}, s.apiToken), env);
+      expect(end.status).toBe(200);
+      visible(await end.json());
+    });
+
+    it('keeps current club announcements visible during busy transfer weeks, including after a compact action', async () => {
+      const env = makeEnv();
+      const repo = new SessionRepo(env.DB);
+      const s = createSession(
+        initPlayer({ name: '林长', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], backgroundId: '' }),
+        42,
+      );
+      const clubId = 'club-meteor-prime';
+      s.player.stage = 'pro';
+      s.player = joinTeamFromOffer(s, s.player, generateTeamOffer(clubId, s), { contractDispute: false });
+      const id = 'club-news:1:' + clubId + ':rumour';
+      s.weeklyNews = Array.from({ length: 130 }, (_, i) => ({
+        id: String(i),
+        eventId: String(i),
+        title: '联赛消息',
+        narrative: '动态',
+        type: 'broadcast' as const,
+        createdAt: '2026-12-14',
+      }));
+      s.weeklyNews.splice(120, 0, {
+        id,
+        eventId: id,
+        title: '媒体爆料｜出资方考虑撤资',
+        narrative: '俱乐部暂未回应。',
+        type: 'broadcast',
+        createdAt: '2026-12-14',
+        source: { kind: 'broadcast', year: s.player.year, week: s.player.week, clubId },
+      });
+      await repo.save(s);
+      const url = base + '/' + s.id;
+      const action = await app.request(
+        url + '/action?view=weekly',
+        post({ actionId: 'action-rest-day', round: s.player.round }, s.apiToken),
+        env,
+      );
+      expect(action.status).toBe(200);
+      const result = (await action.json()) as { player: GameSession['player'] };
+      expect(result.player.management).not.toHaveProperty('budget');
+      expect(result.player.management?.renewalEstimate).toBeGreaterThan(0);
+      const news = (await (await app.request(url + '?view=weekly', {}, env)).json()) as WeeklySessionView;
+      expect(news.weeklyNews).toHaveLength(8);
+      expect(news.weeklyNewsTotal).toBe(131);
+      expect(news.weeklyNews?.at(-1)?.eventId).toBe(id);
+      const raw = await repo.load(s.id);
+      expect(raw!.weeklyNews).toEqual(s.weeklyNews);
+      expect(raw!.player.management?.budget).toBeDefined();
+    });
+
+    it('persists the hidden roll but omits it from new, full, weekly, debug and retired views', async () => {
+      const env = makeEnv();
+      const res = await start(env);
+      expect(res.status).toBe(200);
+      const started = await res.json() as GameSession & { sessionId: string };
+      expectPrivateTalent(started);
+      expect(started.player).toMatchObject({
+        age: 16, lifeStory: { mode: 'career', path: 'quick' },
+        development: { passion: started.player.lifeStory!.passion, careerMatches: 0 },
+      });
+      const repo = new SessionRepo(env.DB);
+      const saved = await repo.load(started.sessionId);
+      expect(saved?.talent).toMatchObject({
+        ceilings: { agility: expect.any(Number) }, peakAge: expect.any(Number),
+      });
+      const debug = buildSessionPayload(saved!, {
+        includeDebugFields: true,
+        debugRole: buildRoleDebug(saved!.player, saved!.history),
+      });
+      expect(debug.debugRole).toBeDefined();
+      expectPrivateTalent(debug);
+      const url = `${base}/${started.sessionId}`;
+      for (const suffix of ['', '?view=weekly']) {
+        const view = await app.request(url + suffix, {}, env);
+        expect(view.status).toBe(200);
+        const body = await view.json() as WeeklySessionView;
+        expect(body.player.lifeStory).toEqual(started.player.lifeStory);
+        expect(body.player.development).toEqual(started.player.development);
+        expectPrivateTalent(body);
+      }
+      const end = await app.request(`${url}/end-career`, post({}, started.apiToken), env);
+      expect(end.status).toBe(200);
+      expectPrivateTalent(await end.json());
+      const summary = await app.request(`${url}/summary`, {
+        headers: { authorization: `Bearer ${started.apiToken}` },
+      }, env, makeExecutionContext());
+      expect(summary.status).toBe(200);
+      expectPrivateTalent(await summary.json());
+      expect((await repo.load(started.sessionId))?.talent).toEqual(saved!.talent);
+    });
+
+    it('rejects client-supplied potential and incomplete childhood choices', async () => {
+      const env = makeEnv();
+      for (const lifeStory of [
+        { mode: 'career', ceilings: { agility: 20 } },
+        { mode: 'realistic', path: 'play', answers: [] },
+      ]) {
+        expect((await start(env, lifeStory)).status).toBe(400);
+      }
+    });
+
+    it('requires authorization and a valid command before spending action points on a drill', async () => {
+      const env = makeEnv();
+      const started = await (await start(env)).json() as GameSession & { sessionId: string };
+      const repo = new SessionRepo(env.DB);
+      const saved = await repo.load(started.sessionId);
+      const drill = { type: 'drill', skill: 'calling' };
+      const send = (command: unknown, token?: string) =>
+        app.request(`${base}/${started.sessionId}/development`, post(command, token), env);
+      expect((await send(drill)).status).toBe(401);
+      expect((await send(drill, 'invalid')).status).toBe(401);
+      for (const command of [
+        { type: 'drill', skill: '__proto__' },
+        { type: 'hire', role: 'constructor' },
+        { type: 'plan', season: 0, plan: 'balance' },
+        { type: 'reroll' },
+      ]) {
+        expect((await send(command, started.apiToken)).status).toBe(400);
+      }
+      expect((await repo.load(started.sessionId))?.player).toEqual(saved!.player);
+      const res = await send(drill, started.apiToken);
+      expect(res.status).toBe(200);
+      const body = await res.json() as Pick<GameSession, 'player'>;
+      expectPrivateTalent(body);
+      expect(body.player.actionPoints).toBe(started.player.actionPoints - 30);
+      expect(body.player.development?.form.calling).toBeGreaterThan(0);
+      expect((await send(drill, started.apiToken)).status).toBe(400);
+      const reloaded = await repo.load(started.sessionId);
+      expect(reloaded?.player.development).toEqual(body.player.development);
+      expect(reloaded?.player.actionPoints).toBe(body.player.actionPoints);
+      expect(reloaded?.talent).toEqual(saved!.talent);
+    });
+
+    it('authenticates both finance routes and rejects malformed trades without changing cash', async () => {
+      const env = makeEnv();
+      const s = await (await start(env)).json() as GameSession;
+      const repo = new SessionRepo(env.DB);
+      const initial = (await repo.load(s.id))!.player;
+      const buy = { type: 'buy', round: 0, amount: 2, stockPercent: 50 };
+      for (const [path, body] of [['investment', buy], ['economy', { action: 'stream', round: 0 }]] as const) {
+        for (const token of [undefined, 'wrong']) {
+          expect((await app.request(`${base}/${s.id}/${path}`, post(body, token), env)).status).toBe(401);
+        }
+      }
+      for (const command of [{ ...buy, amount: -1 }, { ...buy, stockPercent: 120 }, { ...buy, round: 1 }]) {
+        expect((await app.request(`${base}/${s.id}/investment`, post(command, s.apiToken), env)).status).toBe(400);
+      }
+      expect((await repo.load(s.id))!.player).toEqual(initial);
+    });
+
+    it('books trades and streams in a legacy save, settles the week once and credits a full sale', async () => {
+      const env = makeEnv();
+      const repo = new SessionRepo(env.DB);
+      const s = createSession(initPlayer({
+        name: '旧档收支', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], backgroundId: '',
+      }), 9017);
+      Object.assign(s.player, { fame: 0, actionPoints: 100, year: 4, week: 1, round: 144 });
+      s.player.stats.money = 100;
+      delete s.player.economy;
+      delete s.player.investment;
+      await repo.save(s);
+      const send = (path: string, body: unknown) =>
+        app.request(`${base}/${s.id}/${path}`, post(body, s.apiToken), env, makeExecutionContext());
+      const getPlayer = async (path: string, body: unknown) => {
+        const response = await send(path, body);
+        const payload = await response.json() as Pick<GameSession, 'player'>;
+        expect(response.status).toBe(200);
+        expectPrivateTalent(payload);
+        return payload.player;
+      };
+      const round = s.player.round;
+      const buy = { round, type: 'buy', amount: 40, stockPercent: 50 };
+      const bought = await getPlayer('investment', buy);
+      expect(bought.investment).toMatchObject({ round, stockYuan: 20_000, fundYuan: 20_000, costYuan: 40_000 });
+      expect(bought.stats.money).toBe(60);
+      expect(bought.economy?.pending?.investment).toBe(-40);
+      expect((await send('investment', buy)).status).toBe(400);
+      const stream = { round, action: 'stream' };
+      const streamed = await getPlayer('economy', stream);
+      expect(streamed.actionPoints).toBe(70);
+      expect(streamed.stats.money).toBe(62);
+      expect(streamed.fame).toBe(0);
+      expect(streamed.economy).toMatchObject({ heat: 4, pending: { investment: -40, media: 2 }, broadcasts: 1 });
+      expect((await send('economy', stream)).status).toBe(400);
+      const active = (await repo.load(s.id))!;
+      expect(active.player).toEqual(streamed);
+      await repo.save({ ...active, phase: 'event', currentEvent: toPublicEvent(getEventById('routine-standard')!) });
+      const next = await getPlayer('choice?view=weekly', { choiceId: 'rest-day' });
+      expect(next.round).toBe(round + 1);
+      expect(next.investment?.quotes).toHaveLength(2);
+      expect(next.investment?.round).toBe(round + 1);
+      expect(next.economy?.accounts).toHaveLength(1);
+      expect(next.economy?.accounts[0]).toMatchObject({
+        round: round + 1, opening: 100, closing: next.stats.money, media: 2, investment: -40,
+      });
+      expect(next.economy?.pending).toBeUndefined();
+      expect((await send('economy', { ...stream, round: next.round })).status).toBe(400);
+      expect((await send('investment', buy)).status).toBe(400);
+      const cash = Math.round((next.investment!.stockYuan + next.investment!.fundYuan) / 1000);
+      const exit = { type: 'sell', percent: 100, round: next.round };
+      const sold = await getPlayer('investment', exit);
+      expect(sold.stats.money).toBe(next.stats.money + cash);
+      expect(sold.investment).toMatchObject({ stockYuan: 0, fundYuan: 0, costYuan: 0, realizedYuan: (cash - 40) * 1000 });
+      expect(sold.economy?.pending?.investment).toBe(cash);
+      expect((await send('investment', exit)).status).toBe(400);
+      expect((await repo.load(s.id))!.player).toEqual(sold);
+    });
   });
 
   it('returns all tournaments for the current year', async () => {
@@ -183,7 +570,7 @@ describe('game routes', () => {
     expect(body.tournaments).toHaveLength(buildYearTournaments(year).length);
     expect(body.tournaments?.[0]).toMatchObject({
       isEnded: true,
-      championName: '赛博学院',
+      championName: '龙腾电竞青训',
       runnerUpName: 'Apex Gaming',
     });
   });
@@ -480,7 +867,10 @@ describe('game routes', () => {
         authorization: `Bearer ${started.apiToken}`,
       },
     }, env);
-    const summaryBody = await summaryRes.json() as { summary?: string; ending?: string; error?: string };
+    const summaryBody = await summaryRes.json() as {
+      summary?: string; ending?: string; error?: string;
+      epilogue?: { source: string; text: string };
+    };
 
     expect(summaryRes.status).toBe(200);
     expect(summaryBody.error).toBeUndefined();
@@ -488,6 +878,8 @@ describe('game routes', () => {
     expect(summaryBody.summary).toContain('完成了 22 回合生涯');
     expect(summaryBody.summary).toContain('主动结束职业生涯');
     expect(summaryBody.summary).not.toContain('voluntary_retirement');
+    expect(summaryBody.epilogue?.source).toBe('local');
+    expect(summaryBody.epilogue?.text.trim().length).toBeGreaterThan(0);
 
     const refreshedSummary = await app.request(`https://localhost/api/game/${started.sessionId}/summary`, {
       headers: { authorization: `Bearer ${started.apiToken}` },
@@ -845,7 +1237,7 @@ describe('game routes', () => {
 
     expect(res.status).toBe(200);
     expect(body.error).toBeUndefined();
-    expect(body.message).toContain('搬家成本 -6K');
+    expect(body.message).toContain('搬家成本 -¥6,000');
     expect(body.player?.housing?.tier).toBe('basic-rental');
     expect(body.player?.stats.money).toBe(14);
   });
@@ -1011,6 +1403,7 @@ describe('game routes', () => {
 
     const initialRes = await app.request(`https://localhost/api/game/${started.sessionId}`, {}, env);
     const initial = await initialRes.json() as GameSession;
+    initial.player.rivals = [{ name:'EchoForce',tag:'ECF',region:'EU' }];
     const withRivalRuntime = activateClubRuntime(initial, 'club-rival-semi', 'test');
     const rival = withRivalRuntime.player.rivals[0]!;
     const runtime = withRivalRuntime.worldClubs!.runtimeByClubId['club-rival-semi']!;
@@ -1350,8 +1743,8 @@ describe('game routes', () => {
         },
         pendingOffer: {
           clubId: 'club-titan-corp',
-          clubName: 'Titan Corp',
-          tag: 'TIT',
+          clubName: 'Red Orbit',
+          tag: 'RDO',
           region: '欧洲',
           tier: 'semi-pro',
           monthlySalary: 25,
@@ -1401,8 +1794,8 @@ describe('game routes', () => {
         everHadTeam: true,
         team: {
           clubId: 'club-titan-corp',
-          name: 'Titan Corp',
-          tag: 'TIT',
+          name: 'Red Orbit',
+          tag: 'RDO',
           region: '欧洲',
           tier: 'semi-pro',
           monthlySalary: 25,
@@ -1438,5 +1831,393 @@ describe('game routes', () => {
     expect(body.error).toBeUndefined();
     expect(body.currentEvent?.id).toBe('chain-team-transfer-onboarding');
     expect(body.activeEventSequence?.context).toMatchObject({ onboardingKind: 'transfer' });
+  });
+});
+
+describe('weekly session views', () => {
+  function fixture() {
+    const env = makeEnv();
+    const repo = new SessionRepo(env.DB);
+    const session = createSession(initPlayer({
+      name: '周视图', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], backgroundId: '',
+    }), 7412);
+    const currentEvent = toPublicEvent(getEventById('routine-standard')!);
+    const { result } = applyChoice({ ...session, phase: 'event', currentEvent }, 'structured-training', 20);
+    session.player.round = 144;
+    session.player.year = 4;
+    session.player.week = 1;
+    session.player.lastWeekRoutineActions = ['action-meditation'];
+    session.history = Array.from({ length: 144 }, (_, i) => ({
+      ...result, round: i + 1, playedRound: i + 1, narrative: '历史记录'.repeat(100),
+    }));
+    session.weeklyNews = Array.from({ length: 60 }, (_, i) => ({
+      id: 'news-' + i, eventId: 'broadcast-' + i, type: 'broadcast', title: '旧新闻',
+      narrative: '赛况', createdAt: new Date(0).toISOString(),
+    }));
+    session.tournamentHistory = [{ id: 'rookie-open', tournamentId: 'y1-c-02', season: 1 }];
+    const url = 'https://localhost/api/game/' + session.id;
+    async function request<T>(suffix: string, body?: object) {
+      const response = await app.request(url + suffix, {
+        method: body ? 'POST' : 'GET',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.apiToken },
+        body: body ? JSON.stringify(body) : undefined,
+      }, env, makeExecutionContext());
+      const text = await response.text();
+      expect(response.status, text.slice(0, 200)).toBe(200);
+      return JSON.parse(text) as T;
+    }
+    return { repo, session, currentEvent, request, env, url };
+  }
+
+  function expectWeekly(view: WeeklySessionView, full: GameSession) {
+    for (const largeField of ['history', 'worldClubs', 'transferHistory', 'transferRumors', 'apiToken']) {
+      expect(view).not.toHaveProperty(largeField);
+    }
+    expect(view.weeklyNewsTotal).toBe(full.weeklyNews?.length);
+    expect(view.weeklyNews).toEqual(full.weeklyNews?.slice(-8));
+    expect(view.careerInsight?.generatedAtRound).toBe(full.player.round);
+    expect(view.leaderboard).toEqual(full.leaderboard);
+    expect(view.activeTournamentInstance).toEqual(full.activeTournamentInstance ?? null);
+    expect(view.tournamentHistory?.[0]?.tournamentName).toBe('Community Open Hangzhou 2026');
+    expect(view.currentEvent).toEqual(full.currentEvent);
+    expect(view.activeEventSequence ?? null).toEqual(full.activeEventSequence ?? null);
+    expect(view.roundPlan).toEqual(full.roundPlan);
+    expect(JSON.stringify(view).length).toBeLessThan(JSON.stringify(full).length / 4);
+  }
+
+  it('authenticates the action header and refuses to overwrite a more recent action', async () => {
+    const { repo, session, request, env, url } = fixture();
+    await repo.save(session);
+    for (const path of ['/action', '/replay-last-week-actions']) {
+      const rejected = await app.request(url + path + '?view=weekly', {
+        method: 'POST',
+        headers: { authorization: 'Bearer invalid', 'content-type': 'application/json' },
+        body: JSON.stringify({ actionId: 'action-rest-day' }),
+      }, env, makeExecutionContext());
+      expect(rejected.status).toBe(401);
+    }
+    const stale = await repo.loadForAction(session.id);
+    if (!stale || !('head' in stale)) throw new Error('expected a split action frame');
+    expect(stale.head.player.actionPoints).toBe(session.player.actionPoints);
+    const response = await request<{ player: GameSession['player'] }>('/action?view=weekly', { actionId: 'action-rest-day' });
+    expect(response.player.actionPoints).toBeLessThan(session.player.actionPoints);
+    expect(await repo.saveAction(stale, session.player, session.updatedAt)).toBe(false);
+    expect((await repo.load(session.id))?.player.actionPoints).toBe(response.player.actionPoints);
+  });
+
+  it('resumes play with the current promotion gate and only the most recent choice', async () => {
+    const { repo, session, request } = fixture();
+    await repo.save(session);
+    const play = await request<GameSession>('?view=play');
+    expect(play.id).toBe(session.id);
+    expect(play.apiToken).toBe(session.apiToken);
+    expect(play.history).toEqual(session.history.slice(-1));
+    expect(play).toHaveProperty('promotion', checkTournamentPromotion(play.player));
+    expect(play).not.toHaveProperty('talent');
+    expect(play).not.toHaveProperty('worldClubs');
+  });
+
+  it('keeps complete reads and stored news intact across actions, replay, and the start of an event', async () => {
+    const { repo, session, request } = fixture();
+    await repo.save(session);
+    const full = await request<GameSession>('');
+    expect(full.history).toHaveLength(144);
+    expect(full.weeklyNews).toHaveLength(60);
+    expect(full.worldClubs).toBeDefined();
+    expectWeekly(await request<WeeklySessionView>('?view=weekly'), full);
+
+    const action = await request<{ actionResult: { actionId: string } }>('/action?view=weekly', { actionId: 'action-rest-day' });
+    expect(action.actionResult.actionId).toBe('action-rest-day');
+    const replay = await request<{ replayResults: { actionId: string }[] }>('/replay-last-week-actions?view=weekly', {});
+    expect(replay.replayResults[0]?.actionId).toBe('action-meditation');
+    for (const receipt of [action, replay]) {
+      expect(receipt).toHaveProperty('player');
+      expect(receipt).not.toHaveProperty('history');
+      expect(receipt).not.toHaveProperty('weeklyNews');
+      expect(receipt).not.toHaveProperty('worldClubs');
+    }
+    const event = await request<WeeklySessionView>('/end-action-phase?view=weekly', {});
+    const saved = await request<GameSession>('');
+    expectWeekly(event, saved);
+    expect(event.phase).toBe('event');
+    expect(saved.history).toHaveLength(144);
+    expect(saved.weeklyNews?.slice(0, 60)).toEqual(session.weeklyNews);
+  });
+
+  it('sends only the latest decision during play but all history on the final decision', async () => {
+    const { repo, session, request, currentEvent } = fixture();
+    await repo.save({ ...session, phase: 'event', currentEvent });
+    const response = await request<WeeklyChoiceResponse>('/choice?view=weekly', { choiceId: 'structured-training' });
+    const saved = await request<GameSession>('');
+    expectWeekly(response, saved);
+    expect(saved.history).toHaveLength(145);
+    expect(saved.history.at(-1)).toEqual(response.result);
+    expect(response).toHaveProperty('promotion');
+
+    await repo.save({
+      ...session, phase: 'event', currentEvent,
+      player: {
+        ...session.player, round: 575, year: 12, week: 48,
+        stage: 'pro', everHadTeam: true,
+        team: { clubId: 'club-rival-top', name: 'EchoForce', tag: 'ECF', region: 'NA', tier: 'top', joinedRound: 148, monthlySalary: 141 },
+        teamCareer: { longestTeamRounds: 427, longestTeamName: 'EchoForce' },
+      },
+    });
+    const ending = await request<GameSession>('/choice?view=weekly', { choiceId: 'structured-training' });
+    expect(ending.status).toBe('ended');
+    expect(ending.history).toHaveLength(145);
+    const reloaded = await request<GameSession>('?view=weekly');
+    expect(reloaded.history).toEqual(ending.history);
+    expect(ending.player.teamCareer?.longestTeamRounds).toBe(428);
+    expect(ending.player.teamCareer).toEqual(reloaded.player.teamCareer);
+    expect(ending.player.careerPeaks).toEqual(reloaded.player.careerPeaks);
+  });
+
+  it('returns complete onboarding and updated team state after accepting an offer', async () => {
+    const { repo, session, request } = fixture();
+    session.player.pendingOffer = {
+      clubId: 'club-cyber-academy', clubName: '赛博学院', tag: 'CYA', region: '亚太', tier: 'youth', monthlySalary: 12,
+    };
+    await repo.save(session);
+    const response = await request<WeeklySessionView>('/team-response?view=weekly', { accept: true });
+    expectWeekly(response, await request<GameSession>(''));
+    expect(response.player.team?.clubId).toBe('club-cyber-academy');
+    expect(response.activeEventSequence?.type).toBe('team-onboarding');
+    expect(response.currentEvent?.id).toBe('chain-team-joined');
+  });
+});
+
+describe('last playable tournament signup', () => {
+  async function setup(week: number) {
+    const env = makeEnv();
+    const repo = new SessionRepo(env.DB);
+    const session = createSession({
+      ...initPlayer({ name: '赛历边界', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], backgroundId: '' }),
+      year: 12, legacySeasons: 11, week, round: 528 + week - 1, stage: 'pro', fame: 80,
+      team: {
+        clubId: 'club-neon-dynasty', name: 'Neon Dynasty', tag: 'NDY', region: '亚太',
+        tier: 'top', monthlySalary: 100, joinedRound: 1, teamStatus: 'starter',
+      },
+      teamQualificationSlots: { 'pgl-main': 1 },
+    }, 915);
+    session.leaderboard = [{ name: 'Neon Dynasty', tag: 'NDY', region: '亚太', points: 60, isPlayer: true }];
+    await repo.save(session);
+    const url = 'https://localhost/api/game/' + session.id;
+    const signup = (tournamentId: string) => app.request(url + '/signup', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.apiToken },
+      body: JSON.stringify({ tournamentId }),
+    }, env);
+    return { env, repo, session, signup, url };
+  }
+
+  it.each([
+    [37, 'y12-major-02'], [47, 'y12-s-main-10'], [48, 'y12-major-02'], [48, 'y13-b-01'],
+  ] as const)('rejects late registration in W%i for %s without spending a ticket', async (week, id) => {
+    const { env, repo, session, signup, url } = await setup(week);
+    const response = await signup(id);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining('首战在退役后') });
+    const stored = await repo.load(session.id);
+    expect(stored?.player.teamQualificationSlots).toEqual({ 'pgl-main': 1 });
+    expect(stored?.player.pendingMatch).toBeNull();
+    expect(stored?.activeTournamentInstance).toBeFalsy();
+    if (week >= 47) {
+      const open = await app.request(url + '/tournaments', {}, env);
+      expect(await open.json()).toMatchObject({ open: [] });
+    }
+  });
+
+  it.each([35, 46])('accepts week %i signup for a first match in Y12 W48', async (week) => {
+    const { signup } = await setup(week);
+    const response = await signup('y12-s-main-09');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      player: { pendingMatch: { tournamentId: 'y12-s-main-09', resolveYear: 12, resolveWeek: 48 } },
+    });
+  });
+});
+
+describe('pre-match withdrawal', () => {
+  function fixture() {
+    const env = makeEnv();
+    const repo = new SessionRepo(env.DB);
+    const session = createSession(initPlayer({
+      name: '退赛测试', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], backgroundId: '',
+    }), 1049);
+    session.player.pendingMatch = {
+      tournamentId: 'y1-a-open-01', tier: 'a', name: 'Open', resolveYear: 1, resolveWeek: 7, stageIndex: 0,
+      qualificationSlotUsed: 'a-open', qualificationSlotExpiresAt: { year: 1, week: 10 },
+    };
+    const withdraw = () => app.request('https://localhost/api/game/' + session.id + '/withdraw', {
+      method: 'POST', headers: { authorization: 'Bearer ' + session.apiToken },
+    }, env);
+    return { session, repo, withdraw };
+  }
+
+  it.each([
+    { money: 12, cost: 3 }, { money: 1, cost: 1 }, { money: 0, cost: 0 },
+  ])('previews and deducts only actual penalties at $money K, refunding a valid entry just once', async ({ money, cost }) => {
+    const { session, repo, withdraw } = fixture();
+    session.player.stage = 'second';
+    session.player.stress = 96;
+    session.player.fame = 2;
+    session.player.stats.money = money;
+    await repo.save(session);
+    const preview = withdrawalPenalties(session.player);
+    const response = await withdraw();
+    expect(response.status).toBe(200);
+    const body = await response.json() as { penalties: string[]; player: GameSession['player'] };
+    expect(body.player.pendingMatch).toBeNull();
+    expect(body.player.stats.money).toBe(money - cost);
+    expect(body.player.stress).toBe(100);
+    expect(body.player.fame).toBe(0);
+    expect(preview.labels).toEqual(['压力 +4', '名气 -2', ...(cost ? ['资金 -' + cost + 'K'] : [])]);
+    expect(body.penalties.slice(1)).toEqual(preview.labels);
+    expect((await withdraw()).status).toBe(400);
+    expect((await repo.load(session.id))?.player.qualificationSlots['a-open']).toBe(1);
+  });
+
+  it.each(['match-week', 'next-stage', 'double-elimination', 'legacy-result', 'legacy-stage'] as const)(
+    'blocks withdrawing and reclaiming entry at %s', async (scenario) => {
+      const { session, repo, withdraw } = fixture();
+      const pending = session.player.pendingMatch!;
+      if (scenario === 'match-week') session.player.week = pending.resolveWeek;
+      if (scenario === 'next-stage') pending.participationRecorded = true;
+      if (scenario === 'double-elimination') pending.stageLosses = 1;
+      if (scenario === 'legacy-stage') pending.stageIndex = 1;
+      if (scenario === 'legacy-result') session.history = [{ eventId: 'tournament-y1-a-open-01--0' } as RoundResult];
+      await repo.save(session);
+      expect(canWithdrawTournament(session.player, session.activeTournamentInstance, session.history)).toBe(false);
+      const restored = (await repo.load(session.id))!;
+      expect(restored.player.pendingMatch).toMatchObject(pending);
+      expect(restored.player.amateur?.members).toHaveLength(4);
+      expect(canWithdrawTournament(restored.player, restored.activeTournamentInstance, restored.history)).toBe(false);
+      expect((await withdraw()).status).toBe(400);
+      const saved = await repo.load(session.id);
+      expect(saved?.player.pendingMatch).toEqual(restored.player.pendingMatch);
+      expect(saved?.player.qualificationSlots['a-open']).toBeUndefined();
+    },
+  );
+
+  it('allows an unplayed direct entry with a bye in the next calendar year', () => {
+    const { session } = fixture();
+    session.player.week = 48;
+    session.player.pendingMatch = {
+      tournamentId: 'y2-major-01', tier: 'major', name: 'Major', resolveYear: 2, resolveWeek: 1,
+      stageIndex: 1, participationRecorded: false,
+    };
+    expect(canWithdrawTournament(session.player)).toBe(true);
+  });
+});
+
+describe('daily navigation', () => {
+  it('persists a single day without replenishing AP, and rejects stale or match-plan clicks', async () => {
+    const env = makeEnv();
+    const repo = new SessionRepo(env.DB);
+    const s = createSession(initPlayer({
+      name: '日程', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], backgroundId: '',
+    }), 720);
+    s.player.actionPoints = 40;
+    await repo.save(s);
+    const advance = (day: number) => app.request('https://localhost/api/game/' + s.id + '/day?view=weekly', {
+      method: 'POST', headers: { authorization: 'Bearer ' + s.apiToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({round: 0, day}),
+    }, env);
+    const first = await advance(1);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ player: { day: 2, round: 0, actionPoints: 40 } });
+    expect((await advance(1)).status).toBe(409);
+    const stored = (await repo.load(s.id))!;
+    expect(stored.player.day).toBe(2);
+    stored.player.pendingMatch = { tournamentId: 'y1-c-01', name: 'Test', tier: 'c', stageIndex: 0,
+      resolveYear: 1, resolveWeek: 1, resolveDay: 3 };
+    await repo.save(stored);
+    expect((await advance(2)).status).toBe(409);
+  });
+});
+
+describe('amateur registrations', () => {
+  it('prices travel on the server, protects a B ticket when short and releases the roster only after refund', async () => {
+    const env = makeEnv();
+    const repo = new SessionRepo(env.DB);
+    const s = createSession(initPlayer({
+      name: '旅费', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], backgroundId: '', originRegion: '中国',
+    }), 2367);
+    const { addAmateurSquad } = await import('../../engine/__tests__/amateurFixture.js');
+    const a = addAmateurSquad(s);
+    s.player.qualificationSlots = { 'b-seed': 1 };
+    a.funds = 5;
+    await repo.save(s);
+    const post = (path: string) => app.request('https://localhost/api/game/' + s.id + '/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + s.apiToken },
+      body: JSON.stringify({ tournamentId: 'y1-b-02', amateurTravel: { total: 0 }, amateurFeePaid: 1 }),
+    }, env);
+    expect((await post('signup')).status).toBe(400);
+    const short = (await repo.load(s.id))!;
+    expect(short.player.qualificationSlots?.['b-seed']).toBe(1);
+    expect(short.player.pendingMatch).toBeNull();
+    short.player.amateur!.funds = 10;
+    await repo.save(short);
+    expect((await post('signup')).status).toBe(200);
+    const booked = (await repo.load(s.id))!;
+    expect(booked.player.pendingMatch?.amateurTravel).toMatchObject({
+      kind: 'regional', entry: 2, nights: 2, lodging: 2, transport: 2, total: 6,
+    });
+    expect(booked.player.amateur?.funds).toBe(4);
+    expect(booked.player.stats.money).toBe(s.player.stats.money);
+    const leaving = booked.player.amateur!.members[0]!;
+    booked.player.amateur!.notice = { id: 'queued', reason: 'work', dueRound: 0, chance: 0,
+      memberId: leaving.id, message: '打完就上班', leaving: true };
+    await repo.save(booked);
+    expect((await post('withdraw')).status).toBe(200);
+    const after = (await repo.load(s.id))!;
+    expect(after.player.amateur?.funds).toBe(10);
+    expect(after.player.amateur?.members).toHaveLength(3);
+    expect(after.player.amateur?.vacancy?.memberId).toBe(leaving.id);
+    expect(after.player.qualificationSlots?.['b-seed']).toBe(1);
+    expect(after.leaderboard?.find(row => row.isPlayer)?.players).not.toContain(leaving.name);
+    expect((await post('withdraw')).status).toBe(400);
+  });
+
+  it('requires a team, books a named five, freezes it and refunds the team on withdrawal', async () => {
+    const env = makeEnv();
+    const repo = new SessionRepo(env.DB);
+    const s = createSession(initPlayer({
+      name: '组队测试', traitIds: ['aim-god', 'tactical-mind', 'ice-cold'], backgroundId: '',
+    }), 457);
+    const { amateurBoard } = await import('../../../../shared/amateur.js');
+    await repo.save(s);
+    const post = (path: string, data: object) => app.request('https://localhost/api/game/' + s.id + '/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + s.apiToken },
+      body: JSON.stringify(data),
+    }, env, makeExecutionContext());
+    const entry = { tournamentId: 'y1-c-01' };
+    const denied = await post('signup', entry);
+    expect(denied.status).toBe(400);
+    expect(await denied.text()).toContain('五人队');
+    const members = amateurBoard(s.id, s.player).candidates.slice(1, 5);
+    const create = { round: s.player.round, action: 'create', role: 'IGL', memberIds: members.map(m => m.id), name: '河岸五人组' };
+    expect((await post('amateur', create)).status).toBe(200);
+    expect((await post('amateur', create)).status).toBe(400);
+    const res = await post('signup', entry);
+    expect(res.status, (await res.text()).slice(0, 160)).toBe(200);
+    const booked = (await repo.load(s.id))!;
+    expect(booked.player.amateur).toMatchObject({name: create.name, funds: 9});
+    expect(booked.player.stats.money).toBe(s.player.stats.money - 2);
+    expect(booked.player.actionPoints).toBe(s.player.actionPoints - 15);
+    expect(booked.player.pendingMatch?.amateurFeePaid).toBe(1);
+    expect(booked.activeTournamentInstance?.playerTeamClubId).toBe(booked.player.amateur!.id);
+    expect(booked.activeTournamentInstance?.registeredTeammates?.map(m => m.name).sort()).toEqual(members.map(m => m.name).sort());
+    const leave = { round: create.round, action: 'leave', squadId: booked.player.amateur!.id };
+    expect((await post('amateur', leave)).status).toBe(400);
+    expect((await post('signup', entry)).status).toBe(400);
+    expect((await post('withdraw', {})).status).toBe(200);
+    const withdrawn = (await repo.load(s.id))!;
+    expect(withdrawn.player.amateur?.funds).toBe(10);
+    expect(withdrawn.player.pendingMatch).toBeNull();
+    expect((await post('withdraw', {})).status).toBe(400);
+    expect((await post('amateur', leave)).status).toBe(200);
+    expect((await repo.load(s.id))!.player.amateur).toBeUndefined();
+    expect((await post('amateur', create)).status).toBe(400);
   });
 });

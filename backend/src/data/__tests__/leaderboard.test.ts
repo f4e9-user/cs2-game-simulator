@@ -90,7 +90,9 @@ describe('leaderboard generation', () => {
   });
 
   it('uses materialized rival display identity instead of placeholder club data', () => {
-    const session = activateClubRuntime(makeSession(), 'club-rival-semi', 'test');
+    const legacy = makeSession();
+    legacy.player.rivals = [{ name:'EchoForce',tag:'ECF',region:'EU' }];
+    const session = activateClubRuntime(legacy, 'club-rival-semi', 'test');
     const rival = session.player.rivals[0]!;
 
     const board = buildLeaderboard(session);

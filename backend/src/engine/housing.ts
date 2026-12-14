@@ -9,8 +9,14 @@ import {
   getHousingTier,
 } from '../data/housing.js';
 import type { HomeAssetState, HomeAssetActionId, HomeFacilityId, HousingCityId, HousingTierId, Player } from '../types.js';
-import { housingMoveCost, housingWeeklyCost } from '../../../shared/housingPricing.js';
-import { applyMoneyTransaction } from './money.js';
+import {
+  FACILITY_KEYS, RENOVATION_LIMIT, homeTerms,
+  housingMoveCost, housingWeeklyCost, residenceTier,
+} from '../../../shared/housingPricing.js';
+import { formatMoney } from '../../../shared/currency.js';
+import { MONEY_MAX } from './constants.js';
+import { applyMoneyTransaction, roundMoney } from './money.js';
+import { clearBrokeTagIfFunded } from './tags.js';
 import { awayTournamentTravelContext, tournamentTravelEventTags, type TournamentTravelContext } from './travel.js';
 import { clampFatigue, clampStress } from './utils.js';
 
@@ -33,7 +39,7 @@ const HOUSING_VOLATILITY: Partial<Record<HousingTierId, { chance: number; events
     events: [
       { label: '室友通宵连麦，睡眠被打断', fatigueDelta: 6, stressDelta: 4 },
       { label: '楼道半夜吵到停不下来', fatigueDelta: 4, stressDelta: 5 },
-      { label: '公共设备临时维修，额外花了一点钱', fatigueDelta: 2, stressDelta: 3, moneyDelta: -1 },
+      { label: '公共设备临时维修', fatigueDelta: 2, stressDelta: 3, moneyDelta: -1 },
     ],
   },
   'basic-rental': {
@@ -60,41 +66,14 @@ function travelRecoveryProfile(ctx: TournamentTravelContext): { fatigueRecovery:
   return { fatigueRecovery: 1, stressRecovery: 0, benefitScale: 0 };
 }
 
-function tournamentTravelCost(ctx: TournamentTravelContext, tierId: HousingTierId): number {
-  const tier = getHousingTier(tierId);
-  if (!tier) return 0;
-  const tierBase: Record<string, number> = {
-    'shared-housing': 2,
-    'basic-rental': 3,
-    'standard-apartment': 4,
-    'high-end-apartment': 6,
-    'owned-home': 5,
-  };
-  const base = tierBase[tier.id] ?? 3;
-  const venuePremium = ctx.hasCityVenue ? 1 : 0;
-  const distanceMultiplier = ctx.distance === 'same-region' ? 1 : 1.4;
-  return Math.max(1, Math.round((base + venuePremium) * distanceMultiplier));
-}
-
-function currentHousingAssets(player: Player): HomeAssetState | undefined {
-  return player.housing?.assets;
-}
-
 function ensureHousingAssets(player: Player): HomeAssetState | undefined {
   if (player.housing?.tier !== 'owned-home') return undefined;
-  if (!player.housing.assets) {
-    player.housing = {
-      ...player.housing,
-      assets: {
-        facilities: {
-          trainingRoom: 0,
-          reviewRoom: 0,
-          restRoom: 0,
-        },
-        renovationLevel: 0,
-      },
-    };
-  }
+  const current = player.housing.assets;
+  // Choices only shallow-copy the player. Never settle debt on the input snapshot.
+  player.housing = {
+    ...player.housing,
+    assets: current ? { ...current, facilities: { ...current.facilities } } : defaultHomeAssets(),
+  };
   return player.housing.assets;
 }
 
@@ -117,21 +96,21 @@ export function effectiveHousingEventWeightMultiplier(player: Player): number {
 }
 
 export function housingEventTags(player: Player): string[] {
-  const tier = player.housing?.tier ?? 'shared-housing';
-  const city = resolveHousingCity(player);
+  const tier = residenceTier(player.housing);
   const travel = awayTournamentTravelContext(player);
-  const travelTags = travel ? tournamentTravelEventTags(travel) : [];
-  if (tier === 'shared-housing') return ['housing-low', 'housing-unstable', ...travelTags];
-  if (tier === 'basic-rental') return ['housing-mid', 'housing-unstable', ...travelTags];
-  if (tier === 'owned-home') {
-    const tags = ['housing-stable', 'housing-home', 'housing-asset', `housing-city-${city}`];
-    const assets = currentHousingAssets(player);
+  const tags = travel ? tournamentTravelEventTags(travel) : [];
+  if (tier === 'shared-housing') tags.push('housing-low', 'housing-unstable');
+  else if (tier === 'basic-rental') tags.push('housing-mid', 'housing-unstable');
+  else tags.push('housing-stable');
+  if (tier === 'owned-home') tags.push('housing-home');
+  if (player.housing?.tier === 'owned-home') {
+    const assets = player.housing.assets;
+    tags.push('housing-asset');
     if (assets?.rentalActive) tags.push('housing-rented-out');
     if ((assets?.mortgagePrincipal ?? 0) > 0) tags.push('housing-mortgaged');
-    tags.push(...travelTags);
-    return tags;
   }
-  return ['housing-stable', `housing-city-${city}`, ...travelTags];
+  tags.push(`housing-city-${resolveHousingCity(player)}`);
+  return tags;
 }
 
 function defaultHomeAssets(): HomeAssetState {
@@ -145,10 +124,19 @@ function defaultHomeAssets(): HomeAssetState {
   };
 }
 
-function facilityKey(id: HomeFacilityId): keyof HomeAssetState['facilities'] {
-  if (id === 'training-room') return 'trainingRoom';
-  if (id === 'review-room') return 'reviewRoom';
-  return 'restRoom';
+function clearHomeTraining(player: Player): void {
+  player.buffs = player.buffs.filter(b => b.id !== 'home-aim' && b.id !== 'home-review');
+}
+
+function prepareHomeTraining(player: Player, facilities: HomeAssetState['facilities']): void {
+  if (facilities.trainingRoom) player.buffs.push({
+    id: 'home-aim', label: '家用训练室', actionTag: 'ranked', growthKey: 'agility',
+    growthMultiplier: 1.08, remainingUses: 2, consumeOn: 'growth',
+  });
+  if (facilities.reviewRoom) player.buffs.push({
+    id: 'home-review', label: '家用复盘室', actionTag: 'training', growthKey: 'intelligence',
+    growthMultiplier: 1.08, remainingUses: 2, consumeOn: 'growth',
+  });
 }
 
 export function processLivingEconomy(
@@ -157,97 +145,95 @@ export function processLivingEconomy(
   options?: { rng?: () => number },
 ): void {
   const housing = player.housing ?? { tier: 'shared-housing' as const, movedAtRound: player.round ?? 0 };
-  const tier = getHousingTier(housing.tier);
+  const tier = getHousingTier(residenceTier(housing));
   if (!tier) throw new Error(`unknown housing tier: ${housing.tier}`);
   const city = resolveCityProfile(player);
   const travel = awayTournamentTravelContext(player);
-
-  if (!player.housing) player.housing = housing;
-
   const travelProfile = travel ? travelRecoveryProfile(travel) : null;
-  if (travel) {
-    const travelCost = tournamentTravelCost(travel, tier.id);
-    const travelPaid = applyMoneyTransaction(player, -travelCost);
-    if (travelPaid !== 0) {
-      effects?.push(`异地赛事临时驻地：${travel.venueLabel} -${Math.abs(travelPaid)}K`);
-    }
-  } else {
-    const livingPaid = applyMoneyTransaction(player, -WEEKLY_LIVING_EXPENSE);
-    if (livingPaid !== 0) {
-      effects?.push(`生活费支出 ${livingPaid}K`);
-    }
+  const initialMoney = player.stats.money;
+  if (!player.housing) player.housing = housing;
+  const assets = ensureHousingAssets(player);
+  const terms = homeTerms(assets, city);
+  const rental = !!assets?.rentalActive;
+  const rate = rental ? terms.rent : 0;
+  // Rent is paid even on away fixtures. Settle before bills for cash-starved
+  // players, then credit any amount initially blocked by the balance cap.
+  let rent = rate ? applyMoneyTransaction(player, rate) : 0;
+  const living = travel ? 0 : Math.abs(applyMoneyTransaction(player, -WEEKLY_LIVING_EXPENSE));
+  // Club trips are covered by the club. Amateur bookings have already
+  // reserved the team's entire stay. Neither is a personal hotel charge.
+  const due = travel ? 0 : effectiveHousingCost(tier.id, housing.cityId);
+  const accommodation = Math.abs(applyMoneyTransaction(player, -due));
+  if (living) effects?.push(`生活费支出 ${formatMoney(-living)}`);
+  if (accommodation) effects?.push(`住宿支出：${tier.name} ${formatMoney(-accommodation)}（${city.name}）`);
+  const covered = accommodation === due;
+  if (!covered && (tier.fatigueRecovery || tier.stressRecovery)) {
+    effects?.push('住宿费用不足，本周没有额外恢复。');
   }
-
-  if (!travel) {
-    const rentPaid = applyMoneyTransaction(player, -effectiveHousingCost(tier.id, housing.cityId));
-    if (rentPaid !== 0) {
-      effects?.push(`住宿支出：${tier.name} ${rentPaid}K（${city.name}）`);
-    }
-  }
-
-  const baseFatigueRecovery = travelProfile?.fatigueRecovery ?? tier.fatigueRecovery;
-  const baseStressRecovery = travelProfile?.stressRecovery ?? tier.stressRecovery;
+  const baseFatigueRecovery = covered ? travelProfile?.fatigueRecovery ?? tier.fatigueRecovery : 0;
+  const baseStressRecovery = covered ? travelProfile?.stressRecovery ?? tier.stressRecovery : 0;
   let fatigueRecovery = baseFatigueRecovery;
   let stressRecovery = baseStressRecovery;
-  const assets = ensureHousingAssets(player);
-  let hasOwnedHomeAssetSettlement = false;
+  let repayment = 0;
+  let maintenance = 0;
   if (assets) {
-    hasOwnedHomeAssetSettlement = true;
-    let assetCost = 0;
-    const facilityUpkeep = HOME_FACILITY_DEFINITIONS.reduce((sum, facility) => {
-      const level = assets.facilities[facilityKey(facility.id)];
-      if (!level) return sum;
-      const benefitScale = travel ? (travelProfile?.benefitScale ?? 0) : 1;
-      fatigueRecovery += facility.fatigueRecovery * level * benefitScale;
-      stressRecovery += facility.stressRecovery * level * benefitScale;
-      assetCost += facility.weeklyUpkeep * level;
-      return sum + facility.weeklyUpkeep * level;
-    }, 0);
-    const renovationUpkeep = assets.renovationLevel > 0 ? assets.renovationLevel : 0;
-    const rentalIncome = assets.rentalActive ? Math.round(city.rentalIncome * (travel ? (travelProfile?.benefitScale ?? 0) : 1)) : 0;
-    if (rentalIncome > 0) {
-      applyMoneyTransaction(player, rentalIncome);
-      effects?.push(`房产出租收入 +${rentalIncome}K`);
-    } else if (travel && assets.rentalActive) {
-      effects?.push('异地赛事：房产出租收入暂停');
-    }
-    const mortgagePrincipal = Math.max(0, assets.mortgagePrincipal ?? 0);
-    const mortgagePayment = Math.min(mortgagePrincipal, 4);
-    if (mortgagePayment > 0) {
-      const paid = -applyMoneyTransaction(player, -mortgagePayment);
-      assets.mortgagePrincipal = Math.max(0, mortgagePrincipal - paid);
-      if (paid > 0) effects?.push(`房产抵押还款 -${paid}K`);
-      if (paid < mortgagePayment) {
-        effects?.push(`资金不足，房产抵押本周少还 ${mortgagePayment - paid}K，剩余本金 ${assets.mortgagePrincipal}K`);
-      } else if (assets.mortgagePrincipal === 0) {
+    clearHomeTraining(player);
+    if (terms.repayment > 0) {
+      repayment = Math.abs(applyMoneyTransaction(player, -terms.repayment));
+      assets.mortgagePrincipal = terms.principal - repayment;
+      if (repayment > 0) effects?.push(`房产抵押还款 ${formatMoney(-repayment)}`);
+      if (repayment < terms.repayment) {
+        effects?.push(`资金不足，房产抵押本周少还 ${formatMoney(terms.repayment - repayment)}，剩余本金 ${formatMoney(assets.mortgagePrincipal)}`);
+      } else if (!assets.mortgagePrincipal) {
         effects?.push('房产抵押已还清');
       }
     }
-    const totalUpkeep = facilityUpkeep + renovationUpkeep;
-    if (totalUpkeep > 0) {
-      applyMoneyTransaction(player, -totalUpkeep);
-      effects?.push(`房产设施维护 -${totalUpkeep}K`);
-    }
-    if (fatigueRecovery > baseFatigueRecovery || stressRecovery > baseStressRecovery) {
-      effects?.push(`房产设施加成：疲劳 -${fatigueRecovery - baseFatigueRecovery}，压力 -${stressRecovery - baseStressRecovery}`);
+    if (rental) {
+      if (rent < rate) rent += applyMoneyTransaction(player, rate - rent);
+      assets.rentalCollected = (assets.rentalCollected ?? 0) + rent;
+      const limit = rent < rate ? '（受资金上限影响）' : '';
+      effects?.push(`房产出租收入 +${formatMoney(rent)}${limit}`);
+    } else {
+      const upkeep = HOME_FACILITY_DEFINITIONS.reduce((sum, f) =>
+        sum + f.weeklyUpkeep * assets.facilities[FACILITY_KEYS[f.id]], 0) + terms.level;
+      maintenance = upkeep ? Math.abs(applyMoneyTransaction(player, -upkeep)) : 0;
+      if (maintenance) effects?.push(`房产设施维护 ${formatMoney(-maintenance)}`);
+      if (maintenance === upkeep && covered) {
+        const scale = travelProfile?.benefitScale ?? 1;
+        for (const f of HOME_FACILITY_DEFINITIONS) {
+          const level = assets.facilities[FACILITY_KEYS[f.id]];
+          fatigueRecovery += f.fatigueRecovery * level * scale;
+          stressRecovery += f.stressRecovery * level * scale;
+        }
+        stressRecovery += terms.level * scale;
+        if (!travel) prepareHomeTraining(player, assets.facilities);
+      } else if (upkeep) {
+        effects?.push('维护费用未结清，房产设施本周暂停。');
+      }
     }
   }
-  if (travel && travelProfile) {
-    if (!hasOwnedHomeAssetSettlement) {
-      effects?.push(`赛事驻地调整：${travel.tournamentName}，常驻住宿恢复由临时驻地替代`);
-    } else if (travel.distance === 'cross-region') {
-      effects?.push(`赛事驻地调整：${travel.tournamentName}，房产收益暂停`);
-    } else {
-      effects?.push(`赛事驻地调整：${travel.tournamentName}，房产收益减半`);
-    }
+  if (travel) {
+    const note = !assets || rental ? '使用临时驻地恢复'
+      : travel.distance === 'cross-region' ? '自住房设施恢复暂停' : '自住房设施恢复减半';
+    effects?.push(`赛事驻地调整：${travel.tournamentName}，${note}`);
   }
   if (fatigueRecovery > 0 || stressRecovery > 0) {
+    const fatigueBefore = player.volatile?.fatigue ?? 0;
+    const stressBefore = player.stress ?? 0;
     player.volatile = {
       ...(player.volatile ?? { feel: 0, tilt: 0, fatigue: 0 }),
-      fatigue: clampFatigue((player.volatile?.fatigue ?? 0) - fatigueRecovery),
+      fatigue: clampFatigue(fatigueBefore - fatigueRecovery),
     };
-    player.stress = clampStress((player.stress ?? 0) - stressRecovery);
-    effects?.push(`${travel ? '临时驻地恢复' : '住宿恢复'}：疲劳 -${fatigueRecovery}，压力 -${stressRecovery}`);
+    player.stress = clampStress(stressBefore - stressRecovery);
+    // Attribute only the remaining recovery to facilities, after rounding and caps.
+    const fatigueAfterBase = clampFatigue(fatigueBefore - baseFatigueRecovery);
+    const stressAfterBase = clampStress(stressBefore - baseStressRecovery);
+    const reportRecovery = (label: string, fatigue: number, stress: number) => {
+      const recovered = [fatigue > 0 && `疲劳 -${fatigue}`, stress > 0 && `压力 -${stress}`].filter(Boolean);
+      if (recovered.length) effects?.push(`${label}：${recovered.join('，')}`);
+    };
+    reportRecovery(travel ? '临时驻地恢复' : '住宿恢复', fatigueBefore - fatigueAfterBase, stressBefore - stressAfterBase);
+    reportRecovery('房产设施加成', fatigueAfterBase - player.volatile.fatigue, stressAfterBase - player.stress);
   }
   if (travel) {
     const nextTags = new Set(player.tags ?? []);
@@ -260,18 +246,33 @@ export function processLivingEconomy(
     player.tagExpiry = nextExpiry;
   }
 
-  const volatility = HOUSING_VOLATILITY[housing.tier];
+  const volatility = HOUSING_VOLATILITY[tier.id];
   const rng = options?.rng ?? Math.random;
   if (!travel && volatility && rng() < volatility.chance) {
     const picked = volatility.events[Math.floor(rng() * volatility.events.length)] ?? volatility.events[0]!;
+    const fatigueBefore = player.volatile?.fatigue ?? 0;
+    const stressBefore = player.stress ?? 0;
     player.volatile = {
       ...(player.volatile ?? { feel: 0, tilt: 0, fatigue: 0 }),
-      fatigue: clampFatigue((player.volatile?.fatigue ?? 0) + picked.fatigueDelta),
+      fatigue: clampFatigue(fatigueBefore + picked.fatigueDelta),
     };
-    player.stress = clampStress((player.stress ?? 0) + picked.stressDelta);
-    if (picked.moneyDelta) applyMoneyTransaction(player, picked.moneyDelta);
-    const moneyText = picked.moneyDelta ? `，资金 ${picked.moneyDelta}K` : '';
-    effects?.push(`住宿波动：${picked.label}（疲劳 +${picked.fatigueDelta}，压力 +${picked.stressDelta}${moneyText}）`);
+    player.stress = clampStress(stressBefore + picked.stressDelta);
+    const money = picked.moneyDelta ? applyMoneyTransaction(player, picked.moneyDelta) : 0;
+    maintenance -= money;
+    const changes = [
+      player.volatile.fatigue > fatigueBefore && `疲劳 +${player.volatile.fatigue - fatigueBefore}`,
+      player.stress > stressBefore && `压力 +${player.stress - stressBefore}`,
+      money !== 0 && `资金 ${formatMoney(money)}`,
+    ].filter(Boolean);
+    if (changes.length) effects?.push(`住宿波动：${picked.label}（${changes.join('，')}）`);
+  }
+  player.housing = { ...player.housing, lastCost: { round: player.round, net: roundMoney(player.stats.money - initialMoney), rent } };
+  if (assets && rental) {
+    assets.lastRental = {
+      round: player.round, rent, living, accommodation, maintenance, repayment,
+      net: roundMoney(player.stats.money - initialMoney), travel: !!travel,
+    };
+    clearBrokeTagIfFunded(player);
   }
 }
 
@@ -282,58 +283,66 @@ export function applyHomeAssetAction(player: Player, actionId: HomeAssetActionId
   const assets = ensureHousingAssets(player) ?? defaultHomeAssets();
   const city = resolveCityProfile(player);
   const tierName = getHousingTier('owned-home')?.name ?? '自有房产';
-  const propertyValue = effectiveMoveCost('owned-home', resolveHousingCity(player));
+  const terms = homeTerms(assets, city);
 
   if (actionId === 'rent-out') {
     if (assets.rentalActive) return { success: false, message: '房产已经处于出租状态' };
     assets.rentalActive = true;
+    assets.rentalResidence = 'shared-housing';
+    clearHomeTraining(player);
     player.housing = { ...player.housing, assets };
-    return { success: true, message: `已开始出租，后续每周获得 +${city.rentalIncome}K`, player };
+    return { success: true, message: `已开始出租，每周收取 ${formatMoney(terms.rent)}。暂住合租房，可另选住处。`, player };
   }
 
   if (actionId === 'stop-rental') {
     if (!assets.rentalActive) return { success: false, message: '房产当前未出租' };
     assets.rentalActive = false;
+    delete assets.rentalResidence;
     player.housing = { ...player.housing, assets };
-    return { success: true, message: '已停止出租', player };
+    return { success: true, message: '已停租并搬回自住房', player };
   }
 
   if (actionId === 'mortgage') {
     if ((assets.mortgagePrincipal ?? 0) > 0) return { success: false, message: '房产已经抵押' };
-    const mortgageValue = Math.max(30, Math.round(propertyValue * 0.5));
+    const mortgageValue = terms.mortgage;
+    if (player.stats.money + mortgageValue > MONEY_MAX) {
+      return { success: false, message: '抵押款会超过资金上限，请先留出收款空间' };
+    }
     assets.mortgagePrincipal = mortgageValue;
-    applyMoneyTransaction(player, mortgageValue);
+    const credited = applyMoneyTransaction(player, mortgageValue);
+    clearBrokeTagIfFunded(player);
     player.housing = { ...player.housing, assets };
-    return { success: true, message: `已抵押${tierName}，到账 +${mortgageValue}K`, player };
+    return { success: true, message: `已抵押${tierName}，到账 +${formatMoney(credited)}`, player };
   }
 
   if (actionId === 'renovate') {
-    const cost = 20 + (assets.renovationLevel * 2);
-    if (player.stats.money < cost) return { success: false, message: `资金不足，装修需要 ${cost}K` };
+    if (terms.level >= RENOVATION_LIMIT) return { success: false, message: '装修已满级' };
+    const cost = terms.renovation;
+    if (player.stats.money < cost) return { success: false, message: `资金不足，装修需要 ${formatMoney(cost)}` };
     applyMoneyTransaction(player, -cost);
     assets.renovationLevel += 1;
     player.housing = { ...player.housing, assets };
-    return { success: true, message: `已完成装修，花费 -${cost}K`, player };
+    return { success: true, message: `已完成装修，花费 ${formatMoney(-cost)}`, player };
   }
 
   if (actionId === 'sell') {
-    const saleValue = Math.max(40, Math.round(propertyValue * 0.75) + (assets.renovationLevel * 8) + (assets.rentalActive ? 6 : 0));
-    const mortgagePrincipal = Math.max(0, assets.mortgagePrincipal ?? 0);
-    const netProceeds = saleValue - mortgagePrincipal;
+    const { saleValue, principal: mortgagePrincipal, proceeds: netProceeds } = terms;
     if (player.stats.money + netProceeds < 0) {
-      return { success: false, message: `资金不足，出售房产需补足 ${-netProceeds}K 以清偿抵押` };
+      return { success: false, message: `资金不足，出售房产需补足 ${formatMoney(-netProceeds)} 以清偿抵押` };
     }
     // Settle the debt before applying the balance cap to the remaining proceeds.
     const credited = applyMoneyTransaction(player, netProceeds);
+    clearBrokeTagIfFunded(player);
+    clearHomeTraining(player);
     player.housing = {
-      tier: 'basic-rental',
+      tier: assets.rentalActive ? residenceTier(player.housing) : 'basic-rental',
       movedAtRound: player.round ?? 0,
       cityId: player.housing.cityId ?? DEFAULT_HOUSING_CITY_ID,
     };
     const balanceLimitNotice = credited < netProceeds ? '（受资金上限影响）' : '';
     return {
       success: true,
-      message: `已出售${tierName}，售价 ${saleValue}K，清偿抵押 ${mortgagePrincipal}K，净入账 ${credited >= 0 ? '+' : ''}${credited}K${balanceLimitNotice}`,
+      message: `已出售${tierName}，售价 ${formatMoney(saleValue)}，清偿抵押 ${formatMoney(mortgagePrincipal)}，净入账 ${credited >= 0 ? '+' : ''}${formatMoney(credited)}${balanceLimitNotice}`,
       player,
     };
   }
@@ -350,16 +359,17 @@ export function applyHomeFacilityUpgrade(player: Player, facilityId: HomeFacilit
     return { success: false, message: '未知房产设施' };
   }
   const assets = ensureHousingAssets(player) ?? defaultHomeAssets();
-  const current = assets.facilities[facilityKey(facilityId)];
+  if (assets.rentalActive) return { success: false, message: '出租期间不能建设自用设施' };
+  const current = assets.facilities[FACILITY_KEYS[facilityId]];
   if (current >= facility.maxLevel) {
     return { success: false, message: `${facility.name}已满级` };
   }
   if (player.stats.money < facility.upgradeCost) {
-    return { success: false, message: `资金不足，升级${facility.name}需要 ${facility.upgradeCost}K` };
+    return { success: false, message: `资金不足，升级${facility.name}需要 ${formatMoney(facility.upgradeCost)}` };
   }
 
   applyMoneyTransaction(player, -facility.upgradeCost);
-  assets.facilities[facilityKey(facilityId)] = current + 1;
+  assets.facilities[FACILITY_KEYS[facilityId]] = current + 1;
   player.housing = {
     ...player.housing,
     assets,
@@ -367,14 +377,14 @@ export function applyHomeFacilityUpgrade(player: Player, facilityId: HomeFacilit
 
   return {
     success: true,
-    message: `已升级${facility.name}，花费 -${facility.upgradeCost}K`,
+    message: `已升级${facility.name}，花费 ${formatMoney(-facility.upgradeCost)}`,
     player,
   };
 }
 
 export function applyHousingChange(player: Player, targetTierId: HousingTierId): ApplyHousingChangeResult {
   const currentHousing = player.housing ?? { tier: 'shared-housing' as const, movedAtRound: player.round ?? 0 };
-  if (currentHousing.tier === targetTierId) {
+  if (residenceTier(currentHousing) === targetTierId) {
     return { success: false, message: '已经住在该档位' };
   }
 
@@ -382,25 +392,30 @@ export function applyHousingChange(player: Player, targetTierId: HousingTierId):
   if (!target) {
     return { success: false, message: '未知住宿档位' };
   }
-  if (currentHousing.tier === 'owned-home' && (currentHousing.assets?.mortgagePrincipal ?? 0) > 0) {
-    return { success: false, message: '房产仍有未偿抵押，请先出售房产并清偿抵押后再搬家' };
+  const owns = currentHousing.tier === 'owned-home';
+  if (owns && targetTierId === 'owned-home') return applyHomeAssetAction(player, 'stop-rental');
+  if (owns && !currentHousing.assets?.rentalActive) {
+    return { success: false, message: '请先出租或出售自住房，再选择其他住处。抵押余额会保留至还清。' };
   }
   const moveCost = effectiveMoveCost(targetTierId, currentHousing.cityId);
   if (player.stats.money < moveCost) {
-    return { success: false, message: `资金不足，搬家需要 ${moveCost}K` };
+    return { success: false, message: `资金不足，搬家需要 ${formatMoney(moveCost)}` };
   }
-
   applyMoneyTransaction(player, -moveCost);
+  const assets = targetTierId === 'owned-home'
+    ? { ...defaultHomeAssets(), purchasePrice: moveCost }
+    : owns && currentHousing.assets
+      ? { ...currentHousing.assets, rentalResidence: targetTierId }
+      : undefined;
   player.housing = {
-    tier: target.id,
+    tier: owns ? 'owned-home' : target.id,
     movedAtRound: player.round ?? 0,
-    cityId: player.housing?.cityId ?? DEFAULT_HOUSING_CITY_ID,
-    assets: target.id === 'owned-home' ? defaultHomeAssets() : undefined,
+    cityId: currentHousing.cityId ?? DEFAULT_HOUSING_CITY_ID,
+    assets,
   };
-
   return {
     success: true,
-    message: `已搬入${target.name}，搬家成本 -${moveCost}K`,
+    message: `已搬入${target.name}，搬家成本 ${formatMoney(-moveCost)}`,
     player,
   };
 }

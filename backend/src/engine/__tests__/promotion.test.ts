@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyChoice, createSession, initPlayer } from '../gameEngine.js';
-import { toPublicEvent } from '../events.js';
+import { pickEvent, toPublicEvent } from '../events.js';
 import { getEventById } from '../../data/events/index.js';
 import type { Player, PlayerTeam } from '../../types.js';
 
@@ -41,6 +41,37 @@ function basePlayer(): Player {
 }
 
 describe('promotion events', () => {
+  it('rechecks fame and cooldown without forcing another tournament', () => {
+    const player: Player = {
+      ...basePlayer(), stage: 'second', fame: 24, promotionPending: null,
+      tierParticipations: { a: 3 }, tierChampionships: { a: 1 },
+    };
+    const event = () => pickEvent({ player, recentEventIds: [], rng: () => 0.4 })?.id;
+    expect(event()).not.toBe('promotion-second-to-pro');
+    player.fame = 25;
+    expect(event()).toBe('promotion-second-to-pro');
+    player.promotionCooldown = player.round + 4;
+    player.round += 3;
+    expect(event()).not.toBe('promotion-second-to-pro');
+    player.round += 1;
+    expect(event()).toBe('promotion-second-to-pro');
+  });
+
+  it('never converts a stale youth offer to a pro offer or switches teams during a tournament', () => {
+    const player = basePlayer();
+    player.tierParticipations = { b: 3 };
+    player.tierChampionships = { b: 1 };
+    const event = () => pickEvent({ player, recentEventIds: [], rng: () => 0.4 })?.id;
+    expect(event()).toBe('promotion-youth-to-second');
+    player.pendingMatch = {
+      tournamentId: 'y1-b-03', name: 'B Cup', tier: 'b', stageIndex: 1, resolveYear: 1, resolveWeek: 15,
+    };
+    expect(event()).not.toBe('promotion-youth-to-second');
+    player.pendingMatch = null;
+    player.stage = 'second';
+    expect(event()).not.toBe('promotion-second-to-pro');
+  });
+
   it('moves the player to a real semi-pro club when youth promotion succeeds', () => {
     const event = getEventById('promotion-youth-to-second');
     expect(event).toBeTruthy();

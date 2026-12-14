@@ -15,6 +15,8 @@ import type {
   TournamentInstance,
   TournamentInstanceSummary,
   WeeklyNewsItem,
+  WeeklySessionView,
+  WeeklyChoiceResponse,
 } from '@/lib/types';
 
 interface GameState {
@@ -24,6 +26,7 @@ interface GameState {
   currentEvent: GameEvent | null;
   queuedEvents: GameEvent[];
   weeklyNews: WeeklyNewsItem[];
+  weeklyNewsTotal: number;
   roundPlan: RoundPlan | null;
   activeEventSequence: EventSequence | null;
   history: RoundResult[];
@@ -36,7 +39,6 @@ interface GameState {
   activeTournamentInstance: TournamentInstance | null;
   tournamentHistory: TournamentInstanceSummary[];
 
-  actionsPhase: boolean;
   pendingOffer: TeamOffer | null;
 
   aiActive: boolean;
@@ -46,37 +48,37 @@ interface GameState {
 
   setAiActive: (v: boolean) => void;
   hydrateFromSession: (session: GameSession) => void;
-  hydrateFromStart: (args: {
-    sessionId: string;
-    player: Player;
-    currentEvent: GameEvent | null;
-    queuedEvents?: GameEvent[];
-    weeklyNews?: WeeklyNewsItem[];
-    roundPlan?: RoundPlan;
-    careerInsight?: CareerInsight;
-  }) => void;
-  applyChoiceResponse: (args: ChoiceResponse) => void;
+  syncWeeklySession: (session: WeeklySessionView) => void;
+  applyChoiceResponse: (args: WeeklyChoiceResponse | ChoiceResponse) => void;
   setPlayer: (player: Player) => void;
-  setCareerInsight: (careerInsight: CareerInsight | null) => void;
-  setCurrentEvent: (currentEvent: GameEvent | null) => void;
-  setQueuedEvents: (queuedEvents: GameEvent[]) => void;
-  setWeeklyNews: (weeklyNews: WeeklyNewsItem[]) => void;
-  setRoundPlan: (roundPlan: RoundPlan | null) => void;
-  setActiveEventSequence: (activeEventSequence: EventSequence | null) => void;
-  setPlayerState: (args: {
-    player: Player;
-    careerInsight?: CareerInsight;
-    leaderboard?: LeaderboardTeam[];
-  }) => void;
-  setLeaderboard: (leaderboard: LeaderboardTeam[]) => void;
   setActiveTournamentInstance: (activeTournamentInstance: TournamentInstance | null) => void;
-  setActionsPhase: (v: boolean) => void;
   clearLastResult: () => void;
-  clearOffer: () => void;
   setLoading: (loading: boolean) => void;
   setTransitioning: (v: boolean) => void;
   setError: (error: string | null) => void;
   reset: () => void;
+}
+
+// These fields are authoritative on both a full load and a weekly refresh.
+// Session identity and the local timeline survive ordinary action updates.
+function weeklyState(session: WeeklySessionView) {
+  return {
+    player: session.player,
+    currentEvent: session.currentEvent,
+    queuedEvents: session.queuedEvents ?? [],
+    weeklyNews: session.weeklyNews ?? [],
+    weeklyNewsTotal: session.weeklyNewsTotal ?? session.weeklyNews?.length ?? 0,
+    roundPlan: session.roundPlan ?? null,
+    activeEventSequence: session.activeEventSequence ?? null,
+    status: session.status,
+    ending: session.ending ?? null,
+    careerInsight: session.careerInsight ?? null,
+    leaderboard: session.leaderboard ?? [],
+    activeTournamentInstance: session.activeTournamentInstance ?? null,
+    tournamentHistory: session.tournamentHistory ?? [],
+    pendingOffer: session.player.pendingOffer ?? null,
+    error: null,
+  };
 }
 
 export const useGameStore = create<GameState>((set) => ({
@@ -86,6 +88,7 @@ export const useGameStore = create<GameState>((set) => ({
   currentEvent: null,
   queuedEvents: [],
   weeklyNews: [],
+  weeklyNewsTotal: 0,
   roundPlan: null,
   activeEventSequence: null,
   history: [],
@@ -97,7 +100,6 @@ export const useGameStore = create<GameState>((set) => ({
   leaderboard: [],
   activeTournamentInstance: null,
   tournamentHistory: [],
-  actionsPhase: false,
   pendingOffer: null,
   aiActive: false,
   loading: false,
@@ -106,117 +108,43 @@ export const useGameStore = create<GameState>((set) => ({
 
   hydrateFromSession: (session) =>
     set({
+      ...weeklyState(session),
       sessionId: session.id,
       apiToken: session.apiToken,
-      player: session.player,
-      currentEvent: session.currentEvent,
-      queuedEvents: session.queuedEvents ?? [],
-      weeklyNews: session.weeklyNews ?? [],
-      roundPlan: session.roundPlan ?? null,
-      activeEventSequence: session.activeEventSequence ?? null,
       history: session.history,
-      status: session.status,
-      ending: session.ending ?? null,
-      lastResult: session.history[session.history.length - 1] ?? null,
+      lastResult: session.history.at(-1) ?? null,
       promotion: session.promotion ?? null,
-      careerInsight: session.careerInsight ?? null,
-      leaderboard: session.leaderboard ?? [],
-      activeTournamentInstance: session.activeTournamentInstance ?? null,
-      tournamentHistory: session.tournamentHistory ?? [],
-      pendingOffer: session.player.pendingOffer ?? null,
-      actionsPhase: session.phase === 'action',
-      error: null,
     }),
 
-  hydrateFromStart: ({ sessionId, player, currentEvent, queuedEvents, weeklyNews, careerInsight }) =>
-    set({
-      sessionId,
-      player,
-      currentEvent,
-      queuedEvents: queuedEvents ?? [],
-      weeklyNews: weeklyNews ?? [],
-      roundPlan: null,
-      activeEventSequence: null,
-      history: [],
-      status: 'active',
-      ending: null,
-      lastResult: null,
-      promotion: null,
-      careerInsight: careerInsight ?? null,
-      activeTournamentInstance: null,
-      tournamentHistory: [],
-      error: null,
-    }),
+  syncWeeklySession: (session) => set(weeklyState(session)),
 
-  applyChoiceResponse: ({
-    result,
-    player,
-    currentEvent,
-    queuedEvents,
-    weeklyNews,
-    roundPlan,
-    activeEventSequence,
-    status,
-    ending,
-    promotion,
-    careerInsight,
-    leaderboard,
-    activeTournamentInstance,
-    tournamentHistory,
-  }) =>
+  applyChoiceResponse: (response) =>
     set((state) => ({
-      player,
-      currentEvent,
-      queuedEvents: queuedEvents ?? state.queuedEvents,
-      weeklyNews: weeklyNews ?? state.weeklyNews,
-      roundPlan: roundPlan ?? state.roundPlan,
-      activeEventSequence: activeEventSequence ?? null,
-      status,
-      ending: ending ?? state.ending,
-      history: [...state.history, result],
-      lastResult: result,
-      promotion: promotion ?? state.promotion,
-      careerInsight: careerInsight ?? state.careerInsight,
-      leaderboard: leaderboard ?? state.leaderboard,
-      activeTournamentInstance: activeTournamentInstance === undefined
-        ? state.activeTournamentInstance
-        : activeTournamentInstance,
-      tournamentHistory: tournamentHistory ?? state.tournamentHistory,
-      actionsPhase: false,
-      pendingOffer: player.pendingOffer ?? null,
-      error: null,
+      ...weeklyState(response),
+      // A terminal response (or an older server) supplies the full history.
+      history: 'history' in response ? response.history : [...state.history, response.result],
+      lastResult: response.result,
+      promotion: response.promotion ?? state.promotion,
     })),
 
   setAiActive: (v) => set({ aiActive: v }),
   setPlayer: (player) => set({ player, pendingOffer: player.pendingOffer ?? null }),
-  setCareerInsight: (careerInsight) => set({ careerInsight }),
-  setCurrentEvent: (currentEvent) => set({ currentEvent }),
-  setQueuedEvents: (queuedEvents) => set({ queuedEvents }),
-  setWeeklyNews: (weeklyNews) => set({ weeklyNews }),
-  setRoundPlan: (roundPlan) => set({ roundPlan }),
-  setActiveEventSequence: (activeEventSequence) => set({ activeEventSequence }),
-  setPlayerState: ({ player, careerInsight, leaderboard }) =>
-    set((state) => ({
-      player,
-      careerInsight: careerInsight ?? state.careerInsight,
-      leaderboard: leaderboard ?? state.leaderboard,
-      pendingOffer: player.pendingOffer ?? null,
-    })),
-  setLeaderboard: (leaderboard) => set({ leaderboard }),
   setActiveTournamentInstance: (activeTournamentInstance) => set({ activeTournamentInstance }),
-  setActionsPhase: (v) => set({ actionsPhase: v }),
   clearLastResult: () => set({ lastResult: null }),
-  clearOffer: () => set({ pendingOffer: null }),
   setLoading: (loading) => set({ loading }),
   setTransitioning: (v) => set({ transitioning: v }),
   setError: (error) => set({ error, loading: false }),
   reset: () =>
     set({
       sessionId: null,
+      apiToken: null,
+      pendingOffer: null,
+      leaderboard: [],
       player: null,
       currentEvent: null,
       queuedEvents: [],
       weeklyNews: [],
+      weeklyNewsTotal: 0,
       roundPlan: null,
       activeEventSequence: null,
       history: [],
@@ -227,7 +155,6 @@ export const useGameStore = create<GameState>((set) => ({
       careerInsight: null,
       activeTournamentInstance: null,
       tournamentHistory: [],
-      actionsPhase: false,
       loading: false,
       error: null,
     }),

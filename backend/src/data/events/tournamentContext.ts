@@ -215,24 +215,21 @@ export const TOURNAMENT_CONTEXT_EVENTS: TournamentContextEventDef[] = [
     choices: [
       {
         id: 'pay-quiet-room',
-        label: '加钱换安静房间',
-        description: '花一笔小钱，尽量保证比赛恢复。',
+        label: '找前台协调换房',
+        description: '说明明早要比赛，看看还有没有空房。',
         check: {
-          primary: 'money',
+          primary: 'mentality',
           dc: 5,
         },
         success: {
-          narrative: '你换到走廊尽头，终于把耳机摘下来也能睡一会。',
-          resourceDelta: {
-            money: -4,
-          },
+          narrative: '前台把你换到走廊尽头的空房，关上门终于听不见隔壁的声音了。',
           stateDelta: {
             fatigue: -6,
             stress: -2,
           },
         },
         failure: {
-          narrative: '预算不够，只能继续忍着。你睡得断断续续。',
+          narrative: '前台说安静的房间已经订满了。你只好回去，整晚睡得断断续续。',
           stateDelta: {
             fatigue: 8,
             stress: 3,
@@ -242,7 +239,7 @@ export const TOURNAMENT_CONTEXT_EVENTS: TournamentContextEventDef[] = [
       {
         id: 'endure-noise',
         label: '戴耳塞硬睡',
-        description: '不花钱，但恢复不稳定。',
+        description: '省去换房的折腾，睡不睡得着就看运气了。',
         check: {
           primary: 'constitution',
           dc: 8,
@@ -303,24 +300,21 @@ export const TOURNAMENT_CONTEXT_EVENTS: TournamentContextEventDef[] = [
       },
       {
         id: 'rent-better-room',
-        label: '临时租更好训练室',
-        description: '用钱换稳定训练环境。',
+        label: '向赛事方申请调换训练室',
+        description: '让工作人员检查网络，争取改用备用场地。',
         check: {
-          primary: 'money',
+          primary: 'intelligence',
           dc: 8,
         },
         success: {
-          narrative: '额外租的训练房安静很多，至少最后一晚没有浪费。',
-          resourceDelta: {
-            money: -6,
-          },
+          narrative: '工作人员查出交换机有问题，把你们带去了隔壁空着的训练室。',
           stateDelta: {
             stress: -4,
             fatigue: -3,
           },
         },
         failure: {
-          narrative: '场地费和押金比想象中更贵，你只能回到原来的房间。',
+          narrative: '备用训练室已经排满了，你们只能回到原来的房间。',
           stateDelta: {
             stress: 5,
           },

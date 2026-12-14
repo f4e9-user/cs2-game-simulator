@@ -1,161 +1,36 @@
 'use client';
 
-import { useState } from 'react';
+import { localizeMoney, formatMoney, STAT_LABELS } from '@/lib/format';
+import { useEffect, useRef, useState } from 'react';
+import { formatTeamEffect, getMarketNeedLabel } from '@/lib/clubApplication';
 import { api } from '@/lib/api';
+import { trainingGrowth } from '@/lib/trainingGrowth';
 import { useGameStore } from '@/store/gameStore';
-import type { ActionResult, Player, RulesMeta, Stage, TeamActionResult, Teammate } from '@/lib/types';
+import type { ActionResult, Player, RulesMeta, TeamActionResult, Teammate } from '@/lib/types';
 
-interface ActionMeta {
-  id: string;
-  label: string;
-  description: string;
-  icon: string;
-  apCost: number;
-  category: 'growth' | 'recovery' | 'income';
-  comboConsumes?: Array<{
-    id: string;
-    label: string;
-    summary: string;
-  }>;
-}
-
-const ACTIONS = [
-  {
-    id: 'action-ranked-grind',
-    label: '打天梯',
-    description: '实战磨练枪法，敏捷成长',
-    icon: '🎯',
-    apCost: 30,
-    category: 'growth',
-    comboConsumes: [
-      { id: 'structured-mind', label: '结构化思路', summary: '敏捷成长提高，tilt 风险降低' },
-      { id: 'flow-ready', label: '心流准备', summary: '压力和 tilt 风险降低' },
-      { id: 'body-activated', label: '身体激活', summary: '疲劳增长降低' },
-      { id: 'body-reset', label: '身体清空', summary: '找回手感，疲劳增长降低' },
-    ],
-  },
-  {
-    id: 'action-structured-training',
-    label: '系统训练',
-    description: '战术训练，智力成长',
-    icon: '📋',
-    apCost: 30,
-    category: 'growth',
-    comboConsumes: [
-      { id: 'practical-problems', label: '实战问题', summary: '智力成长提高，压力增长降低' },
-      { id: 'body-activated', label: '身体激活', summary: '疲劳增长降低' },
-    ],
-  },
-  {
-    id: 'action-rest-day',
-    label: '休息一天',
-    description: '恢复疲劳，手感微降',
-    icon: '💤',
-    apCost: 30,
-    category: 'recovery',
-    comboConsumes: [
-      { id: 'overdrawn', label: '透支感', summary: '额外恢复疲劳和压力' },
-    ],
-  },
-  {
-    id: 'action-fitness',
-    label: '健身锻炼',
-    description: '增强体能，增加疲劳',
-    icon: '🏋️',
-    apCost: 30,
-    category: 'growth',
-  },
-  {
-    id: 'action-meditation',
-    label: '冥想静心',
-    description: '快速缓解疲劳与压力，不消耗成长预算',
-    icon: '🧘',
-    apCost: 15,
-    category: 'recovery',
-    comboConsumes: [
-      { id: 'overdrawn', label: '透支感', summary: '额外恢复疲劳和压力' },
-    ],
-  },
-  {
-    id: 'action-mental-training',
-    label: '心理训练',
-    description: '专项心理强化，心态成长，但会积累压力',
-    icon: '🧠',
-    apCost: 30,
-    category: 'growth',
-    comboConsumes: [
-      { id: 'flow-ready', label: '心流准备', summary: '压力和 tilt 风险降低' },
-    ],
-  },
-  {
-    id: 'action-vacation',
-    label: '度假断网',
-    description: '大幅恢复，手感生疏',
-    icon: '🏖',
-    apCost: 50,
-    category: 'recovery',
-  },
-  {
-    id: 'action-boosting',
-    label: '代练接单',
-    description: '高强度代练，用枪法换现金',
-    icon: '💰',
-    apCost: 35,
-    category: 'income',
-  },
-  {
-    id: 'action-coaching',
-    label: '陪玩指导',
-    description: '指导新人，稳定收入',
-    icon: '🎓',
-    apCost: 30,
-    category: 'income',
-  },
-  {
-    id: 'action-net-cafe',
-    label: '网吧打工',
-    description: '网吧值班，体力换钱',
-    icon: '🖥️',
-    apCost: 35,
-    category: 'income',
-  },
-] satisfies ActionMeta[];
-
-const STAGE_ORDER: Stage[] = ['rookie', 'youth', 'second', 'pro', 'retired'];
-const ACTION_STAGE_REQUIREMENTS: Record<string, Stage> = {
-  'action-boosting': 'youth',
-  'action-coaching': 'youth',
-};
-
-function stageIndex(stage: Stage): number {
-  return STAGE_ORDER.indexOf(stage);
-}
-
-const RECOVERY_ACTION_IDS = new Set(['action-rest-day', 'action-meditation', 'action-vacation']);
-
-const CATEGORY_LABELS: Record<ActionMeta['category'], string> = {
-  growth: '训练成长',
-  recovery: '恢复调整',
-  income: '赚钱',
-};
-
-const TEAM_TRAINING_FOCUS_OPTIONS = [
-  { id: 'firepower', label: '枪法压迫' },
-  { id: 'tactics', label: '战术执行' },
-  { id: 'defense', label: '防守纪律' },
-  { id: 'mental', label: '心态稳定' },
-] as const;
+import { ACTIONS, ACTION_STAGE_REQUIREMENTS, CATEGORY_LABELS, RECOVERY_ACTION_IDS,
+  TEAM_TRAINING_FOCUS_OPTIONS, planBlock, stageIndex, type ActionMeta } from '@/lib/trainingPlan';
+import { TrainingPlan } from './TrainingPlan';
+import { LADDER_BANDS, LADDER_BATCH, LADDER_START, ladderStatus } from '../../../shared/ladder';
+import { buildInjuryAlertFromEffects } from './InjuryAlertModal';
+import styles from './TrainingPlan.module.css';
 
 const TEAM_PRACTICE_WEEKLY_TOTAL_LIMIT = 1;
 
 interface Props {
   sessionId: string;
+  limits: RulesMeta['insightRisk'];
+  mode: ActionMeta['category'] | 'team';
+  setMode: (mode: ActionMeta['category'] | 'team') => void;
   player: Player;
   enabled: boolean; // false = 事件决策前，不可用
   actionPointMax: number;
+  growthCap: RulesMeta['growthCap'];
   injuryRisk: RulesMeta['injuryRisk'];
-  onPlayerUpdate: (p: Player) => void;
+  onPlayerUpdate: (p: Player, deferRefresh?: boolean) => void;
+  onBusy?: (busy: boolean) => void;
   onActionResult?: (result: ActionResult, moneyChange: number) => void;
+  onTeamActionResult?: (result: TeamActionResult) => void;
   disabledReason?: string;
 }
 
@@ -243,18 +118,46 @@ function ActionForcedRestConfirmModal({
   );
 }
 
+function LadderPanel({ player }: { player: Player }) {
+  const r = player.ladder;
+  const recent = r?.recent ?? [];
+  const wins = recent.filter(Boolean).length;
+  return <div className={styles.ladder}>
+    <details>
+      <summary>
+        个人天梯 · <strong>{r?.elo ?? LADDER_START} Elo</strong>
+        {r && <span className={r.lastChange > 0 ? styles.gain : styles.loss}> {r.lastChange > 0 ? '+' : ''}{r.lastChange}</span>}
+        <span> · {r?.games ?? 0} 场</span>
+      </summary>
+      {r && <p>最高 {r.peak} 分 · 总胜率 {Math.round(100 * r.wins / r.games)}% · 近 {recent.length} 场 {wins} 胜 {recent.length - wins} 负</p>}
+      <p>每次打 {LADDER_BATCH} 场。赢强敌加分更多，输给弱队扣分更多。个人训练有效也可能输掉比赛。</p>
+      <div className={styles.bands}>
+        {LADDER_BANDS.map(b => <div key={b.tier}>
+          <b>{b.label}</b>
+          <span>{b.elo} 分</span>
+          <span>{b.games} 场</span>
+        </div>)}
+      </div>
+      <p>同时达到分数和场次，分析师才会开始考察。教练还会看近期胜率、个人能力和队内空缺。一线队很少直接招募新人。</p>
+    </details>
+    <p aria-live="polite">{ladderStatus(player)}</p>
+  </div>;
+}
+
 export function ActionResultCard({ result, moneyChange }: { result: ActionResult; moneyChange?: number }) {
   const statusClass = result.success ? 'ok' : 'fail';
   return (
     <div className={`action-result-mini ${statusClass}`}>
       <span className={`badge ${result.success ? 'success' : 'danger'}`} style={{ fontSize: 10 }}>
-        {result.success ? '成功' : '失败'}
+        {result.actionLabel} · {result.actionId === 'action-ranked-grind'
+          ? result.success ? '训练有效' : '练习不顺'
+          : result.success ? '成功' : '失败'}
       </span>
       <span style={{ fontSize: 11, color: 'var(--fg-2)', marginLeft: 6 }}>
         {result.roll} vs {result.dc}
       </span>
       <div style={{ fontSize: 11, color: 'var(--fg)', marginTop: 3 }}>
-        {result.narrative}
+        {localizeMoney(result.narrative)}
       </div>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
         {result.comboTriggeredLabels?.map((label) => (
@@ -277,6 +180,11 @@ export function ActionResultCard({ result, moneyChange }: { result: ActionResult
             手感 {result.feelChange > 0 ? '+' : ''}{result.feelChange}
           </span>
         )}
+        {!!result.tiltChange && (
+          <span className={`chip ${result.tiltChange < 0 ? 'chip-up' : 'chip-down'}`}>
+            心态波动 {result.tiltChange > 0 ? '+' : ''}{result.tiltChange}
+          </span>
+        )}
         {result.stressChange !== 0 && (
           <span className={`chip ${result.stressChange < 0 ? 'chip-up' : 'chip-down'}`}>
             压力 {result.stressChange > 0 ? '+' : ''}{result.stressChange}
@@ -284,12 +192,12 @@ export function ActionResultCard({ result, moneyChange }: { result: ActionResult
         )}
         {result.growthKey && result.growthAmount && (
           <span className="chip chip-up">
-            成长 +{result.growthAmount.toFixed(2)}
+            {STAT_LABELS[result.growthKey]} +{result.growthAmount.toFixed(result.growthAmount < 0.01 ? 3 : 2)}
           </span>
         )}
         {moneyChange !== undefined && moneyChange !== 0 && (
           <span className={`chip ${moneyChange > 0 ? 'chip-up' : 'chip-down'}`}>
-            金钱 {moneyChange > 0 ? '+' : ''}{moneyChange}K
+            金钱 {moneyChange > 0 ? '+' : ''}{formatMoney(moneyChange)}
           </span>
         )}
       </div>
@@ -298,16 +206,28 @@ export function ActionResultCard({ result, moneyChange }: { result: ActionResult
 }
 
 
-export function ActionPanel({ sessionId, player, enabled, actionPointMax, injuryRisk, onPlayerUpdate, onActionResult, disabledReason }: Props) {
+export function ActionPanel({ sessionId, player, enabled, actionPointMax, growthCap, injuryRisk, limits, mode, setMode, onPlayerUpdate, onBusy, onActionResult, onTeamActionResult, disabledReason }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forcedRestConfirm, setForcedRestConfirm] = useState<{ action: ActionMeta; reason: string } | null>(null);
-  const [mode, setMode] = useState<'daily' | 'team'>('daily');
+  const [planner, setPlanner] = useState<'plan' | 'replay'>();
+  const [progress, setProgress] = useState('');
+  const [notice, setNotice] = useState('');
+  const [receipt, setReceipt] = useState<{ result: ActionResult; moneyChange: number }>();
+  const stopped = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; stopped.current = true; };
+  }, []);
   const [showPracticePanel, setShowPracticePanel] = useState(false);
   const [teamActionResult, setTeamActionResult] = useState<TeamActionResult | null>(null);
   const apiToken = useGameStore((s) => s.apiToken);
 
   const ap = player.actionPoints ?? 0;
+  const growth = player.development
+    ? { label: '各项独立成长', describe: (_id: string, fallback: string) => fallback }
+    : trainingGrowth(player.growthSpent, growthCap);
   const activeComboIds = new Set((player.roundCombos ?? []).map((combo) => combo.id));
   const isResting = (player.restRounds ?? 0) > 0;
 
@@ -318,44 +238,111 @@ export function ActionPanel({ sessionId, player, enabled, actionPointMax, injury
 
   const doAction = async (actionId: string) => {
     setForcedRestConfirm(null);
+    onBusy?.(true);
     setBusyId(actionId);
+    setNotice('');
     setError(null);
     const prevMoney = player.stats.money;
     try {
-      const res = await api.submitAction(sessionId, actionId, apiToken ?? undefined);
+      const res = await api.submitAction(sessionId, actionId, apiToken ?? undefined, player.round);
       const moneyChange = res.actionResult.newStats.money - prevMoney;
+      setReceipt({ result: res.actionResult, moneyChange });
       onActionResult?.(res.actionResult, moneyChange);
       onPlayerUpdate(res.player);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      setProgress('');
       setBusyId(null);
+      onBusy?.(false);
     }
   };
 
   const replayLastWeekActions = async () => {
     setForcedRestConfirm(null);
+    onBusy?.(true);
     setBusyId('replay-last-week');
+    setNotice('');
+    setProgress('正在重复上周…');
     setError(null);
     let previousMoney = player.stats.money;
     try {
-      const res = await api.replayLastWeekActions(sessionId, apiToken ?? undefined);
+      const res = await api.replayLastWeekActions(sessionId, apiToken ?? undefined, player.round);
       for (const actionResult of res.replayResults) {
         const moneyChange = actionResult.newStats.money - previousMoney;
         previousMoney = actionResult.newStats.money;
+        setReceipt({ result: actionResult, moneyChange });
         onActionResult?.(actionResult, moneyChange);
       }
       if (res.replayTeamResults?.length) {
+        res.replayTeamResults.forEach((result) => onTeamActionResult?.(result));
         setTeamActionResult(res.replayTeamResults[res.replayTeamResults.length - 1]!);
       }
       onPlayerUpdate(res.player);
+      setPlanner(undefined);
+      if (!res.replayStopped) setNotice('上周安排已完成。');
       if (res.replayStopped) {
         setError(`重复上周行动已停止：第 ${res.replayStopped.index + 1} 个行动失败（${res.replayStopped.reason}）`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      setProgress('');
       setBusyId(null);
+      onBusy?.(false);
+    }
+  };
+
+  const runPlan = async (steps: string[]) => {
+    if (!enabled || busyId || !steps.length) return;
+    // A mixed replay includes team actions with their original weekly caps.
+    if (steps.some(id => !id.startsWith('action-'))) return replayLastWeekActions();
+    stopped.current = false;
+    onBusy?.(true);
+    setBusyId('plan');
+    setError(null);
+    setNotice('');
+    let next = player;
+    let completed = 0;
+    let reason = '';
+    try {
+      for (const id of steps) {
+        if (!mounted.current) return;
+        reason = stopped.current ? '已按你的要求停止' : planBlock(next, id, limits);
+        if (reason) break;
+        setProgress('正在执行 ' + (completed + 1) + ' / ' + steps.length);
+        const res = await api.submitAction(sessionId, id, apiToken ?? undefined, player.round);
+        if (!mounted.current) return;
+        const moneyChange = res.player.stats.money - next.stats.money;
+        next = res.player;
+        completed++;
+        setReceipt({ result: res.actionResult, moneyChange });
+        onActionResult?.(res.actionResult, moneyChange);
+        onPlayerUpdate(next, true);
+        if (next.round !== player.round || res.phase !== 'action' || res.currentEvent) {
+          reason = '本周状态已变化';
+          break;
+        }
+        if (buildInjuryAlertFromEffects(res.actionResult.statusEffects)) {
+          reason = '出现伤病风险';
+          break;
+        }
+      }
+      if (!mounted.current) return;
+      if (completed) onPlayerUpdate(next);
+      setNotice('已执行 ' + completed + ' / ' + steps.length + ' 项' + (reason ? ' · ' + reason : ''));
+      setPlanner(undefined);
+    } catch (e) {
+      // The request layer has re-read the save. Never overwrite that snapshot
+      // with an earlier local step, even if its receipt was lost on the wire.
+      setError('计划已停止，已确认 ' + completed + ' 项。' + (e instanceof Error ? e.message : String(e)));
+      setPlanner(undefined);
+    } finally {
+      if (mounted.current) {
+        setProgress('');
+        setBusyId(null);
+      }
+      if (useGameStore.getState().sessionId === sessionId) onBusy?.(false);
     }
   };
 
@@ -437,7 +424,7 @@ export function ActionPanel({ sessionId, player, enabled, actionPointMax, injury
           <div className="action-btn-body">
             <div className="action-btn-label">和 {tm.name} 加练</div>
             <div className="action-btn-desc">
-              {tm.role} · 均值 {Math.round(((tm.stats.agility + tm.stats.intelligence + tm.stats.mentality + tm.stats.experience) / 4) * 10) / 10} · 默契 {tm.chemistry ?? 50}
+              {getMarketNeedLabel(tm.role)} · 均值 {Math.round(((tm.stats.agility + tm.stats.intelligence + tm.stats.mentality + tm.stats.experience) / 4) * 10) / 10} · 默契 {tm.chemistry ?? 50}
             </div>
           </div>
           <span className="ap-cost-badge">-55 AP</span>
@@ -450,105 +437,100 @@ export function ActionPanel({ sessionId, player, enabled, actionPointMax, injury
     actionId: string,
     fn: () => Promise<{ player: Player; result: TeamActionResult }>,
   ) => {
+    onBusy?.(true);
     setBusyId(actionId);
+    setNotice('');
     setError(null);
     try {
       const res = await fn();
       setTeamActionResult(res.result);
+      onTeamActionResult?.(res.result);
       onPlayerUpdate(res.player);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      setProgress('');
       setBusyId(null);
+      onBusy?.(false);
     }
   };
 
+  const category = mode === 'team' ? 'growth' : mode;
+  const group = ACTIONS.filter(a => a.category === category);
   return (
     <div className="action-panel">
       <div className="action-panel-header">
-        <button
-          type="button"
-          className="action-panel-title-toggle"
-          onClick={() => hasTeam && setMode((value) => (value === 'daily' ? 'team' : 'daily'))}
-          disabled={!hasTeam}
-          title={hasTeam ? '点击切换日常行动/团队管理' : undefined}
-        >
-          {mode === 'team' ? '团队管理' : '日常行动'}
-        </button>
-        <div className="action-panel-header-tools">
-          <button
-            type="button"
-            className="ghost-button repeat-actions-button"
-            disabled={!canReplay || busyId === 'replay-last-week'}
-            onClick={() => void replayLastWeekActions()}
-            title={replayDisabledReason ?? `按顺序重复上周 ${lastWeekActionCount} 个行动`}
-          >
-            ↻ 重复上周
-          </button>
-          <ApBar ap={isTournamentWeek ? 0 : ap} max={actionPointMax} />
-        </div>
+        <strong>本周行动</strong>
+        <ApBar ap={isTournamentWeek || isResting ? 0 : ap} max={actionPointMax} />
       </div>
-
-      {panelDisabledReason ? (
-        <div className="action-panel-hint">{panelDisabledReason}</div>
-      ) : null}
-
-      {mode === 'daily' && (player.roundCombos?.length ?? 0) > 0 && !panelDisabledReason ? (
-        <div className="action-panel-hint">
-          本回合连锁：{player.roundCombos.map((combo) => combo.label).join(' / ')}
+      {!planner && <div className="action-mode" role="group" aria-label="行动类型">
+        {(['growth', 'recovery', 'income'] as const).map(key =>
+          <button key={key} type="button" aria-pressed={mode === key} onClick={() => setMode(key)}>{CATEGORY_LABELS[key]}</button>)}
+        {hasTeam && <button type="button" aria-pressed={mode === 'team'} onClick={() => setMode('team')}>团队</button>}
+      </div>}
+      {!planner && <div className={styles.toolbar}>
+        <button type="button" className="ghost-button" disabled={!!panelDisabledReason}
+          onClick={() => { setPlanner('plan'); setNotice(''); setError(null); }}>自动计划</button>
+        {lastWeekActionCount > 0 && <button type="button" className="ghost-button" disabled={!canReplay}
+          onClick={() => { setPlanner('replay'); setNotice(''); setError(null); }}
+          title={replayDisabledReason ?? '预览上周行动'}>↻ 重复上周</button>}
+      </div>}
+      {panelDisabledReason && !busyId && <div className="action-panel-hint">{panelDisabledReason}</div>}
+      {error && <div className={styles.feedback} role="alert">{error}</div>}
+      {notice && <div className={styles.feedback} role="status">{notice}</div>}
+      {planner ? <TrainingPlan replay={planner === 'replay'} sessionId={sessionId} player={player}
+        run={runPlan} limits={limits} progress={progress} stop={() => { stopped.current = true; setProgress('完成当前项后停止'); }}
+        close={() => setPlanner(undefined)} enabled={enabled}/>
+      : !hasTeam || mode !== 'team' ? (
+        <div className={`action-list ${panelDisabledReason ? 'panel-disabled' : ''}`}>
+          <div className="action-group">
+            {category === 'growth' && <LadderPanel player={player} />}
+            {category === 'growth' && !player.development && <div className="action-group-title">{growth.label}</div>}
+            {group.map((a) => {
+              const requiredStage = ACTION_STAGE_REQUIREMENTS[a.id];
+              const isStageLocked = !!requiredStage && stageIndex(player.stage) < stageIndex(requiredStage);
+              let actionDisabledReason: string | null = null;
+              if (!enabled || panelDisabledReason) {
+                actionDisabledReason = panelDisabledReason || '先完成本回合事件决策';
+              } else if (ap < a.apCost) {
+                actionDisabledReason = 'AP 不足';
+              } else if (isStageLocked) {
+                actionDisabledReason = `需达到 ${requiredStage === 'youth' ? '青训' : requiredStage} 阶段`;
+              }
+              const canDo = actionDisabledReason === null && busyId === null;
+              const availableCombos = (a.comboConsumes ?? []).filter((combo) => activeComboIds.has(combo.id));
+              const comboTitle = availableCombos.length > 0
+                ? availableCombos.map((combo) => `${combo.label}：${growth.describe(combo.id, combo.summary)}`).join('\n')
+                : undefined;
+              return (
+                <div key={a.id} className="action-item">
+                  <button
+                    type="button"
+                    className="action-btn"
+                    disabled={!canDo || busyId === a.id}
+                    onClick={() => requestAction(a)}
+                    title={actionDisabledReason || undefined}
+                  >
+                    <div className="action-btn-body">
+                      <div className="action-btn-label">{a.label}</div>
+                      <div className="action-btn-desc">{!panelDisabledReason && actionDisabledReason ? actionDisabledReason : growth.describe(a.id, a.description)}</div>
+                    </div>
+                    <div className="action-btn-side">
+                      {availableCombos.length > 0 && (
+                        <span className="combo-count-badge" title={comboTitle}>连锁 ×{availableCombos.length}</span>
+                      )}
+                      <span className="ap-cost-badge">-{a.apCost} AP</span>
+                    </div>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {(player.roundCombos?.length ?? 0) > 0 && !panelDisabledReason && (
+            <div className="action-panel-hint">可用连锁 · {player.roundCombos.map(combo => combo.label).join(' / ')}</div>
+          )}
+          {receipt && <div role="status"><ActionResultCard {...receipt}/></div>}
         </div>
-      ) : null}
-
-      {mode === 'daily' ? (
-      <div className={`action-list ${panelDisabledReason ? 'panel-disabled' : ''}`}>
-        {(['growth', 'recovery', 'income'] as const).map((category) => {
-          const group = ACTIONS.filter((a) => a.category === category);
-          return (
-            <div key={category} className="action-group">
-              <div className="action-group-title">{CATEGORY_LABELS[category]}</div>
-              {group.map((a) => {
-          const requiredStage = ACTION_STAGE_REQUIREMENTS[a.id];
-          const isStageLocked = !!requiredStage && stageIndex(player.stage) < stageIndex(requiredStage);
-          let actionDisabledReason: string | null = null;
-          if (!enabled || panelDisabledReason) {
-            actionDisabledReason = panelDisabledReason || '先完成本回合事件决策';
-          } else if (ap < a.apCost) {
-            actionDisabledReason = 'AP 不足';
-          } else if (isStageLocked) {
-            actionDisabledReason = `需达到 ${requiredStage === 'youth' ? '青训' : requiredStage} 阶段`;
-          }
-          const canDo = actionDisabledReason === null && busyId === null;
-          const availableCombos = (a.comboConsumes ?? []).filter((combo) => activeComboIds.has(combo.id));
-          const comboTitle = availableCombos.length > 0
-            ? availableCombos.map((combo) => `${combo.label}：${combo.summary}`).join('\n')
-            : undefined;
-                return (
-                  <div key={a.id} className="action-item">
-                    <button
-                      type="button"
-                      className="action-btn"
-                      disabled={!canDo || busyId === a.id}
-                      onClick={() => requestAction(a)}
-                      title={actionDisabledReason || undefined}
-                    >
-                      <div className="action-btn-body">
-                        <div className="action-btn-label">{a.label}</div>
-                        <div className="action-btn-desc">{a.description}</div>
-                      </div>
-                      <div className="action-btn-side">
-                        {availableCombos.length > 0 && (
-                          <span className="combo-count-badge" title={comboTitle}>连锁 ×{availableCombos.length}</span>
-                        )}
-                        <span className="ap-cost-badge">-{a.apCost} AP</span>
-                      </div>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })}
-      </div>
       ) : (
         <div className={`action-list ${panelDisabledReason ? 'panel-disabled' : ''}`}>
           <div className="action-group">
@@ -635,7 +617,7 @@ export function ActionPanel({ sessionId, player, enabled, actionPointMax, injury
                   >
                     <div className="action-btn-body">
                       <div className="action-btn-label">{a.label}</div>
-                      <div className="action-btn-desc">{a.description}</div>
+                      <div className="action-btn-desc">{!panelDisabledReason && lockedReason ? lockedReason : a.description}</div>
                     </div>
                     <span className="ap-cost-badge">-{a.apCost} AP</span>
                   </button>
@@ -648,7 +630,7 @@ export function ActionPanel({ sessionId, player, enabled, actionPointMax, injury
               <div className={teamActionResult.success ? 'positive' : 'negative'}>
                 {teamActionResult.label} · {teamActionResult.success ? '成功' : '失败'} ({teamActionResult.roll}/{teamActionResult.dc})
               </div>
-              <div className="muted-text">{teamActionResult.narrative}</div>
+              <div className="muted-text">{localizeMoney(teamActionResult.narrative)}</div>
               <div className="chip-row">
                 {teamActionResult.comboTriggeredLabels?.map((label) => (
                   <span key={`triggered-${label}`} className="chip chip-pos">触发连锁：{label}</span>
@@ -657,17 +639,11 @@ export function ActionPanel({ sessionId, player, enabled, actionPointMax, injury
                   <span key={`added-${label}`} className="chip chip-neu">形成连锁：{label}</span>
                 ))}
                 {teamActionResult.effects.map((effect) => (
-                  <span key={effect} className="chip chip-neu">{effect}</span>
+                  <span key={effect} className="chip chip-neu">{localizeMoney(formatTeamEffect(effect))}</span>
                 ))}
               </div>
             </div>
           )}
-        </div>
-      )}
-
-      {error && (
-        <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 4 }}>
-          {error}
         </div>
       )}
 

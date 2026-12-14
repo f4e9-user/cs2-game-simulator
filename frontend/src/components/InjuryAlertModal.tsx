@@ -16,20 +16,17 @@ const INJURY_NOTICE_PATTERNS = [
   '强制休养',
 ];
 
-function alertTitle(effect: string): { title: string; severity: InjuryAlert['severity'] } {
-  if (effect.includes('强制休养')) return { title: '强制休养', severity: 'danger' };
-  if (effect.includes('伤病状态受限')) return { title: '伤病状态受限', severity: 'warn' };
-  if (effect.includes('队医警告')) return { title: '伤病警告', severity: 'warn' };
-  return { title: '轻微伤病风险', severity: 'info' };
-}
-
 export function buildInjuryAlertFromEffects(effects?: string[] | null): InjuryAlert | null {
   const injuryEffects = Array.from(new Set(
-    (effects ?? []).filter((effect) => INJURY_NOTICE_PATTERNS.some((pattern) => effect.includes(pattern))),
+    (effects ?? []).filter((effect) => !/缓解|解除|恢复正常|身体恢复/.test(effect) && INJURY_NOTICE_PATTERNS.some((pattern) => effect.includes(pattern))),
   ));
   if (injuryEffects.length === 0) return null;
 
-  const { title, severity } = alertTitle(injuryEffects[0]!);
+  const has = (pattern: string) => injuryEffects.some((effect) => effect.includes(pattern));
+  const title = has('强制休养') ? '强制休养'
+    : has('伤病状态受限') ? '伤病状态受限'
+    : has('队医警告') || has('伤病警告') ? '伤病警告' : '轻微伤病风险';
+  const severity = title === '强制休养' ? 'danger' : title === '轻微伤病风险' ? 'info' : 'warn';
   return {
     title,
     severity,

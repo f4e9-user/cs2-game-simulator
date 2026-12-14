@@ -1,13 +1,13 @@
 'use client';
 
-import type { TeamOffer } from '@/lib/types';
+import { contractRunway } from '../../../shared/economy';
+import { formatMoney } from '@/lib/format';
+import type { Player, TeamOffer, TournamentInstance } from '@/lib/types';
+import { YOUTH_SALARY_PERCENT } from '../../../shared/clubSalary';
+import { LADDER_BANDS, fameAfterLadderSigning } from '../../../shared/ladder';
+import { CONTRACT_DISPUTE_WEEKS, contractDisputeCost, transferEntryStatus } from '../../../shared/teamTransfer';
 
-const TIER_LABELS: Record<string, string> = {
-  youth: '青训',
-  'semi-pro': '二线',
-  pro: '职业',
-  top: '豪门',
-};
+import { amateurSample, TEAM_STATUS_LABELS, TIER_LABELS } from '@/lib/clubApplication';
 
 const PRIZE_SPLIT: Record<string, number> = {
   youth: 85,
@@ -17,8 +17,8 @@ const PRIZE_SPLIT: Record<string, number> = {
 };
 
 const ARCHETYPE_LABELS: Record<string, string> = {
-  'legacy-giant': '老牌豪门',
-  'capital-project': '资本项目',
+  'legacy-giant': '传统豪门',
+  'capital-project': '新兴战队',
   'development-factory': '青训工厂',
   'regional-pride': '地区代表',
   'fallen-legacy': '没落豪门',
@@ -27,17 +27,26 @@ const ARCHETYPE_LABELS: Record<string, string> = {
 
 interface Props {
   offer: TeamOffer;
+  player: Player;
+  activeTournamentInstance?: TournamentInstance | null;
   onAccept: () => void;
   onDecline: () => void;
   loading?: boolean;
+  error?: string | null;
 }
 
-export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
+export function TeamOfferModal({ offer, player, activeTournamentInstance, onAccept, onDecline, loading, error }: Props) {
   const playerCut = PRIZE_SPLIT[offer.tier] ?? 50;
+  const invitation = offer.ladderInvite;
+  const scouted = offer.amateurInvite;
+  const { fameLoss, stressGain } = contractDisputeCost(player);
+  const tickets = Object.values(player.teamQualificationSlots ?? {}).reduce((sum, count) => sum + count, 0);
+  const pending = player.pendingMatch;
+  const registration = transferEntryStatus(pending, activeTournamentInstance);
 
   return (
     <div className="modal-backdrop">
-      <div className="modal" style={{ maxWidth: 360 }}>
+      <div className="modal" style={{ maxWidth: 400, overflowWrap: 'anywhere' }} role="dialog" aria-modal="true" aria-label="战队邀请">
 
         {/* Header */}
         <div style={{ marginBottom: 20 }}>
@@ -49,7 +58,7 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
             color: 'var(--accent)',
             marginBottom: 4,
           }}>
-            战队邀请
+            {scouted ? '公开赛来信 · 一队带薪试训' : <>战队邀请{offer.teamStatus && ` · ${TEAM_STATUS_LABELS[offer.teamStatus]}席位`}</>}
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--fg)', lineHeight: 1.2 }}>
             {offer.clubName}
@@ -58,6 +67,17 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
             </span>
           </div>
         </div>
+
+        {error && <p className="error" role="alert">{error}</p>}
+        {scouted && <section style={{ fontSize: 13, lineHeight: 1.6, marginBottom: 16 }}>
+          <b className="positive">{amateurSample(scouted)}</b>
+          <p>你代表「{scouted.teamName}」出战 {scouted.tournamentName} 时引起了教练组的注意。看完比赛录像后，他们邀请你随一队带薪试训 8 周。首发位置还要靠表现争取。</p>
+        </section>}
+        {invitation && <p className="muted-text">
+          天梯邀请 · {invitation.elo} Elo / {invitation.games} 场。分析师跟踪了你最近 {invitation.watched} 场高分局，
+          教练组愿意给你一份带薪试训合同。签约后先随一队试训 8 周。
+          {fameAfterLadderSigning(player, invitation.tier) > player.fame && `首次签约官宣后，名气将提高到 ${fameAfterLadderSigning(player, invitation.tier)}。`}
+        </p>}
 
         {/* Stats */}
         <div style={{
@@ -73,7 +93,7 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
           }}>
             <div style={{ fontSize: 11, color: 'var(--fg-2)', marginBottom: 3 }}>档位</div>
             <span className="badge success" style={{ fontSize: 12 }}>
-              {TIER_LABELS[offer.tier] ?? offer.tier}
+              {invitation ? LADDER_BANDS.find(b => b.tier === invitation.tier)?.label : TIER_LABELS[offer.tier] ?? offer.tier}
             </span>
           </div>
           <div style={{
@@ -89,10 +109,15 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
             borderRadius: 8,
             padding: '10px 12px',
           }}>
-            <div style={{ fontSize: 11, color: 'var(--fg-2)', marginBottom: 3 }}>月薪</div>
+            <div style={{ fontSize: 11, color: 'var(--fg-2)', marginBottom: 3 }}>{offer.tier === 'pro' || offer.tier === 'top' ? '保障底薪' : '合同月薪'}</div>
             <div style={{ fontSize: 13, color: 'var(--success)', fontWeight: 600 }}>
-              +{offer.monthlySalary}K / 月
+              +{formatMoney(offer.monthlySalary)} / 月
             </div>
+            {offer.tier === 'youth' && offer.teamStatus && offer.teamStatus !== 'starter' && (
+              <div style={{ fontSize: 11, color: 'var(--fg-2)', marginTop: 4 }}>
+                {TEAM_STATUS_LABELS[offer.teamStatus]}按首发报价的 {YOUTH_SALARY_PERCENT[offer.teamStatus]}% 计薪，向下取整
+              </div>
+            )}
           </div>
           <div style={{
             background: 'var(--bg-2)',
@@ -106,6 +131,10 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
           </div>
         </div>
 
+        <p className="muted-text">{contractRunway(player)}</p>
+        {(offer.tier === 'pro' || offer.tier === 'top') && <p className="muted-text">
+          加入后可在「战队」比较底薪、出场奖和 Major 冠军奖。本周不改选则沿用保障约。
+        </p>}
         {(offer.clubArchetype || offer.seasonGoalPreview || offer.failureRisk) && (
           <div style={{
             background: 'var(--bg-2)',
@@ -122,9 +151,6 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
               {typeof offer.heritage === 'number' && (
                 <span className="badge" style={{ fontSize: 12 }}>底蕴 {offer.heritage}</span>
               )}
-              {typeof offer.capital === 'number' && (
-                <span className="badge" style={{ fontSize: 12 }}>资本 {offer.capital}</span>
-              )}
             </div>
             {offer.seasonGoalPreview && (
               <div style={{ fontSize: 13, color: 'var(--fg)', fontWeight: 500, marginBottom: 4 }}>
@@ -139,6 +165,39 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
           </div>
         )}
 
+        {player.amateur && <p style={{ color: 'var(--gold)', fontSize: 13 }}>
+          签约后将离开业余队「{player.amateur.name}」，已交队费不退。
+          {tickets > 0 && '原队的 ' + tickets + ' 张战队门票不会转入俱乐部，个人门票保留。'}
+          {scouted && '婉拒后继续留队。'}
+        </p>}
+        {(player.team || pending) && (
+          <div style={{
+            display: 'grid', gap: 6, padding: '10px 12px', marginBottom: 16,
+            background: 'var(--bg-2)', borderRadius: 8, fontSize: 13, lineHeight: 1.5,
+          }}>
+            {player.team && (
+              <>
+                <strong style={{ color: 'var(--warn)' }}>提前离开{player.team.name} · 合约纠纷持续 {CONTRACT_DISPUTE_WEEKS} 周</strong>
+                <div>
+                  声望 {fameLoss ? `-${fameLoss}（剩余 ${player.fame - fameLoss}）` : '不变'}
+                  {' · '}压力 {stressGain ? `+${stressGain}（升至 ${player.stress + stressGain}）` : '不变'}
+                </div>
+                {tickets > 0 && <div>原队的 {tickets} 张战队门票不会转入新队。个人门票保留。</div>}
+                {player.roleTransition && <div>原队的位置转型训练将中止。</div>}
+              </>
+            )}
+            {pending && (
+              <div>
+                {pending.displayName ?? pending.name} · {registration === 'started'
+                  ? '你已上场，签约后将退出本届赛事，已完成的比赛成绩保留。'
+                  : registration === 'team'
+                    ? '资格属于原队，签约后将取消本次报名。'
+                    : `报名保留，你将代表${offer.clubName}参赛。`}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Actions */}
         <div style={{ display: 'flex', gap: 8 }}>
           <button
@@ -148,7 +207,7 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
             disabled={loading}
             style={{ flex: 1 }}
           >
-            暂时拒绝
+            {scouted ? '婉拒邀请' : '暂时拒绝'}
           </button>
           <button
             type="button"
@@ -157,7 +216,7 @@ export function TeamOfferModal({ offer, onAccept, onDecline, loading }: Props) {
             disabled={loading}
             style={{ flex: 2 }}
           >
-            {loading ? '处理中…' : '确认加入 →'}
+            {loading ? '处理中…' : scouted || invitation ? '签约并参加试训 →' : player.team ? '确认转会 →' : '确认加入 →'}
           </button>
         </div>
       </div>

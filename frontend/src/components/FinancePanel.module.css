@@ -1,0 +1,86 @@
+.root {
+  display: grid;
+  gap: 14px;
+  color: var(--fg-1);
+  font-size: 14px;
+  line-height: 1.65;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.root > * {
+  min-width: 0;
+}
+.root h3 {
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+.root p {
+  color: var(--fg-2);
+  margin: 6px 0 10px;
+  font-size: 13px;
+}
+.root > section,
+.root > div > section {
+  padding: 16px 18px;
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.row > span {
+  color: var(--fg-2);
+}
+.balance strong {
+  display: block;
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  margin-bottom: 8px;
+}
+.nav {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding-bottom: 3px;
+}
+.nav button {
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--fg-2);
+  cursor: pointer;
+  font-size: 13px;
+}
+.nav button[aria-pressed='true'] {
+  background: var(--fg-1);
+  color: var(--bg);
+}
+.root > section > details {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+.root > section > details summary {
+  cursor: pointer;
+}
+@media (max-width: 560px) {
+  .nav button {
+    padding: 8px 7px;
+    font-size: 12px;
+  }
+  .root > section,
+  .root > div > section {
+    padding: 12px;
+  }
+  .root {
+    gap: 10px;
+  }
+}

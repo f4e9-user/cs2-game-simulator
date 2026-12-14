@@ -209,12 +209,35 @@ describe('injury rest integration', () => {
       actionPoints: 100,
     }), 1);
     session.phase = 'event';
-    session.currentEvent = toPublicEvent(getEventById('skin-epic-hacked')!);
+    session.currentEvent = toPublicEvent(getEventById('life-wrist-pain')!);
 
-    const resolved = applyChoice(session, 'damage-control', 20);
+    const resolved = applyChoice(session, 'see-doctor', 20);
 
     expect(resolved.session.player.restRounds).toBe(1);
     expect(resolved.session.player.seasonInjuryRestWeeks).toBe(4);
+  });
+
+  it.each([true, false])('keeps account theft financial and emotional without forcing Major withdrawal (appeal=%s)', (success) => {
+    const session = createSession(player({
+      stage: 'pro', round: 15, week: 16, stress: 40,
+      stats: { ...player().stats, money: 160 },
+      volatile: { feel: 0, tilt: 0, fatigue: 0 },
+      pendingMatch: { tournamentId: 'y1-major-01', name: 'Major', tier: 'major', resolveYear: 1, resolveWeek: 17, stageIndex: 0 },
+      restRounds: 0, seasonInjuryRestWeeks: 3,
+    }), 1);
+    session.phase = 'event';
+    session.currentEvent = toPublicEvent(getEventById('skin-epic-hacked')!);
+    const { result, session: next } = applyChoice(session, 'damage-control', success ? 100 : -100);
+    expect(result.success).toBe(success);
+    expect(result.narrative).toContain('80K');
+    // The player's final balance also includes this week's tournament travel.
+    expect(result.statChanges).toMatchObject({ money: -80 });
+    expect(next.player.stress).toSatisfy((value: number) => success ? value < 40 : value > 40);
+    expect(next.player.tags.includes('devastated')).toBe(!success);
+    expect(next.player.restRounds).toBe(0);
+    expect(next.player.seasonInjuryRestWeeks).toBe(3);
+    expect(next.player.tags).not.toContain('injured');
+    expect(endActionPhase(next).session.currentEvent?.id).toBe('tournament-y1-major-01--0');
   });
 
   it('counts the final week when a forced rest period completes', () => {
@@ -232,6 +255,19 @@ describe('injury rest integration', () => {
 
     expect(resolved.session.player.restRounds).toBe(0);
     expect(resolved.session.player.seasonInjuryRestWeeks).toBe(4);
+    expect(resolved.result.passiveEffects).toContain('强制休养：身体恢复，疲劳 -18');
+    expect(resolved.session.player.tags).not.toContain('forced-rest');
+    expect(resolved.session.player.tags).not.toContain('injured');
+    expect(resolved.session.player.tagExpiry?.['forced-rest']).toBeUndefined();
+  });
+
+  it('allows a fresh injury warning after loading an expired forced rest tag', () => {
+    const recovered = applyInjuryRiskTick(player({
+      restRounds: 0, tags: ['forced-rest', 'injured'],
+    }), 'routine', []);
+    expect(recovered.tags).not.toContain('forced-rest');
+    expect(recovered.tags).not.toContain('injured');
+    expect(recovered.tags).toContain('injury-warning');
   });
 
   it('does not report pressure collapse removal when the tag was not active', () => {

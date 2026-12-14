@@ -1,0 +1,677 @@
+{
+  "worlds": 8,
+  "seasons": 20,
+  "clubSeasons": 7200,
+  "investments": 734,
+  "cuts": 407,
+  "insolvent": 137,
+  "closures": 34,
+  "risingRegions": 88,
+  "legacyClubs": 39,
+  "legends": 126,
+  "personalRematches": 125,
+  "clubRematches": 620,
+  "academyReunions": 103,
+  "majorCount": 312,
+  "champions": {
+    "semi-pro": 2,
+    "pro": 37,
+    "top": 273,
+    "youth": 0
+  },
+  "events": {
+    "departure": 1433,
+    "injury": 460,
+    "signing": 2172,
+    "release": 2699,
+    "breakthrough": 794,
+    "academy-rejection": 853,
+    "retirement": 4175,
+    "dissolution": 235,
+    "injury-retirement": 49
+  },
+  "examples": [
+    {
+      "seed": 104,
+      "dynasty": {
+        "orgId": "club-arctic-surge",
+        "name": "极地浪潮",
+        "start": 15,
+        "end": 17,
+        "majors": 4,
+        "eliteTitles": 7,
+        "label": "王朝",
+        "core": [
+          "Khurgan",
+          "Yaid",
+          "Amali",
+          "Leoko"
+        ]
+      },
+      "legend": {
+        "playerId": "club-zenith-legacy:starter-4",
+        "name": "夏迟",
+        "clubs": [
+          "天顶传承"
+        ],
+        "majors": 5,
+        "eliteTitles": 14,
+        "mvps": 8,
+        "majorMvps": 2,
+        "score": 130,
+        "firstSeason": 1,
+        "lastSeason": 11,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-zenith-legacy",
+        "leftName": "天顶传承",
+        "rightId": "club-steppe-titan",
+        "rightName": "草原泰坦",
+        "since": 2,
+        "origin": "IEM Shanghai 2027决赛，天顶传承 战胜了 草原泰坦。",
+        "latest": "Esports World Cup 2045 · 入围赛，草原泰坦 战胜了 天顶传承。",
+        "lastSeason": 20,
+        "leftWins": 24,
+        "rightWins": 15,
+        "meetings": 39,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-brazillian-dawn:transfer-prospect-8-131k4pj",
+        "leftName": "Thitto",
+        "rightId": "club-brazillian-dawn@6",
+        "rightName": "晨曦新星",
+        "since": 11,
+        "origin": "晨曦新星 选择 晚岛 首发。青训选手 Thitto 在 AWPer 位置没有等到机会，将另寻下家。",
+        "latest": "PGL Astana Major 2044 · 入围赛，星锻战队 战胜了 晨曦新星。",
+        "lastSeason": 20,
+        "leftWins": 7,
+        "rightWins": 4,
+        "meetings": 11,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 20,
+        "clubId": "club-desert-squad",
+        "orgId": "club-desert-squad",
+        "name": "沙漠小队",
+        "region": "中东",
+        "tier": "youth",
+        "balance": -774,
+        "successorId": "club-desert-squad@21",
+        "successorName": "高塔猎手",
+        "successorRegion": "中东",
+        "successorTier": "youth"
+      }
+    },
+    {
+      "seed": 105,
+      "dynasty": {
+        "orgId": "club-sovereign",
+        "name": "Sovereign",
+        "start": 2,
+        "end": 4,
+        "majors": 4,
+        "eliteTitles": 4,
+        "label": "王朝",
+        "core": [
+          "Rainlane",
+          "Seafall",
+          "Swiftshift",
+          "Lowecho",
+          "Hightide"
+        ]
+      },
+      "legend": {
+        "playerId": "club-sovereign:starter-2",
+        "name": "Seafall",
+        "clubs": [
+          "Sovereign",
+          "新星泰坦"
+        ],
+        "majors": 7,
+        "eliteTitles": 9,
+        "mvps": 6,
+        "majorMvps": 3,
+        "score": 133,
+        "firstSeason": 1,
+        "lastSeason": 12,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-steppe-titan",
+        "leftName": "草原泰坦",
+        "rightId": "club-sovereign",
+        "rightName": "Sovereign",
+        "since": 2,
+        "origin": "PGL Dallas Major 2026决赛，Sovereign 战胜了 草原泰坦。",
+        "latest": "BLAST Open Dallas Season 39 · 半决赛，Sovereign 战胜了 草原泰坦。",
+        "lastSeason": 20,
+        "leftWins": 31,
+        "rightWins": 33,
+        "meetings": 64,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-sovereign:transfer-prospect-4-6nebkz",
+        "leftName": "Ghosttrail",
+        "rightId": "club-sovereign",
+        "rightName": "Sovereign",
+        "since": 7,
+        "origin": "Sovereign 选择 Swiftrock 首发。青训选手 Ghosttrail 在 Support 位置没有等到机会，将另寻下家。",
+        "latest": "Esports World Cup 2045 · 入围赛，东欧潮汐 战胜了 Sovereign。",
+        "lastSeason": 20,
+        "leftWins": 19,
+        "rightWins": 9,
+        "meetings": 28,
+        "intensity": "沉寂",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 20,
+        "clubId": "club-ocean-elite",
+        "orgId": "club-ocean-elite",
+        "name": "海洋精英",
+        "region": "大洋洲",
+        "tier": "youth",
+        "balance": -265,
+        "successorId": "club-ocean-elite@21",
+        "successorName": "远岸之光",
+        "successorRegion": "大洋洲",
+        "successorTier": "youth"
+      }
+    },
+    {
+      "seed": 106,
+      "dynasty": {
+        "orgId": "club-arctic-surge",
+        "name": "极地浪潮",
+        "start": 9,
+        "end": 11,
+        "majors": 5,
+        "eliteTitles": 7,
+        "label": "王朝",
+        "core": [
+          "Somi",
+          "Moonburn",
+          "Swiftshift",
+          "Kim",
+          "阿海"
+        ]
+      },
+      "legend": {
+        "playerId": "club-neon-dynasty:starter-3",
+        "name": "Somi",
+        "clubs": [
+          "Neon Dynasty",
+          "极地浪潮"
+        ],
+        "majors": 9,
+        "eliteTitles": 15,
+        "mvps": 7,
+        "majorMvps": 4,
+        "score": 178,
+        "firstSeason": 1,
+        "lastSeason": 11,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-neon-dynasty",
+        "leftName": "Neon Dynasty",
+        "rightId": "club-zenith-legacy",
+        "rightName": "天顶传承",
+        "since": 1,
+        "origin": "IEM Shanghai Major 2026决赛，Neon Dynasty 战胜了 天顶传承。",
+        "latest": "CS Asia Championships 2045 · 入围赛，Neon Dynasty 战胜了 天顶传承。",
+        "lastSeason": 20,
+        "leftWins": 40,
+        "rightWins": 46,
+        "meetings": 86,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-starforge:transfer-prospect-7-1txlgpv",
+        "leftName": "Kriro",
+        "rightId": "club-starforge",
+        "rightName": "星锻战队",
+        "since": 12,
+        "origin": "星锻战队 选择 Leonho 首发。青训选手 Kriro 在 AWPer 位置没有等到机会，将另寻下家。",
+        "latest": "CS Asia Championships 2045 · 小组赛，星锻战队 战胜了 本地狼队。",
+        "lastSeason": 20,
+        "leftWins": 6,
+        "rightWins": 7,
+        "meetings": 13,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 15,
+        "clubId": "club-rising-force",
+        "orgId": "club-rising-force",
+        "name": "崛起之力",
+        "region": "亚太",
+        "tier": "youth",
+        "balance": -152,
+        "successorId": "club-rising-force@16",
+        "successorName": "远岸之翼",
+        "successorRegion": "亚太",
+        "successorTier": "youth"
+      }
+    },
+    {
+      "seed": 107,
+      "dynasty": {
+        "orgId": "club-nova-titan",
+        "name": "新星泰坦",
+        "start": 4,
+        "end": 6,
+        "majors": 4,
+        "eliteTitles": 7,
+        "label": "王朝",
+        "core": [
+          "Narik",
+          "Skeon",
+          "Chiya",
+          "Drael",
+          "Horin"
+        ]
+      },
+      "legend": {
+        "playerId": "club-mountain-guard:transfer-prospect-4-d6covv",
+        "name": "Wildhop",
+        "clubs": [
+          "绿洲守卫",
+          "天顶传承"
+        ],
+        "majors": 6,
+        "eliteTitles": 12,
+        "mvps": 11,
+        "majorMvps": 4,
+        "score": 151,
+        "firstSeason": 9,
+        "lastSeason": 20,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-neon-dynasty",
+        "leftName": "Neon Dynasty",
+        "rightId": "club-nova-titan",
+        "rightName": "新星泰坦",
+        "since": 5,
+        "origin": "PGL Astana Major 2029决赛，新星泰坦 战胜了 Neon Dynasty。",
+        "latest": "IEM Singapore Major 2044 · 小组赛，Neon Dynasty 战胜了 新星泰坦。",
+        "lastSeason": 19,
+        "leftWins": 34,
+        "rightWins": 34,
+        "meetings": 68,
+        "intensity": "激烈",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-desert-squad:transfer-prospect-9-14mzrbl",
+        "leftName": "Kaz",
+        "rightId": "club-desert-squad",
+        "rightName": "沙漠小队",
+        "since": 14,
+        "origin": "沙漠小队 选择 Jayan 首发。青训选手 Kaz 在 Lurker 位置没有等到机会，将另寻下家。",
+        "latest": "Regional Masters South America 2045 · 入围赛，远洋之触 战胜了 沙漠小队。",
+        "lastSeason": 21,
+        "leftWins": 5,
+        "rightWins": 1,
+        "meetings": 6,
+        "intensity": "激烈",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 19,
+        "clubId": "club-steppe-brothers",
+        "orgId": "club-steppe-brothers",
+        "name": "草原兄弟",
+        "region": "蒙古",
+        "tier": "youth",
+        "balance": -651,
+        "successorId": "club-steppe-brothers@20",
+        "successorName": "远岸竞技",
+        "successorRegion": "蒙古",
+        "successorTier": "youth"
+      }
+    },
+    {
+      "seed": 108,
+      "dynasty": {
+        "orgId": "club-mars-esports",
+        "name": "火星电竞",
+        "start": 11,
+        "end": 13,
+        "majors": 4,
+        "eliteTitles": 5,
+        "label": "王朝",
+        "core": [
+          "Moonglow",
+          "Zenzo",
+          "Fosen",
+          "长野"
+        ]
+      },
+      "legend": {
+        "playerId": "club-sovereign:starter-2",
+        "name": "Moonglow",
+        "clubs": [
+          "Sovereign",
+          "草原泰坦",
+          "天顶传承",
+          "火星电竞"
+        ],
+        "majors": 7,
+        "eliteTitles": 17,
+        "mvps": 5,
+        "majorMvps": 2,
+        "score": 150,
+        "firstSeason": 1,
+        "lastSeason": 13,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-steppe-titan",
+        "leftName": "草原泰坦",
+        "rightId": "club-nova-titan",
+        "rightName": "新星泰坦",
+        "since": 1,
+        "origin": "CS Asia Championships 2026决赛，草原泰坦 战胜了 新星泰坦。",
+        "latest": "ESL Pro League Season 39 · 入围赛，新星泰坦 战胜了 草原泰坦。",
+        "lastSeason": 20,
+        "leftWins": 25,
+        "rightWins": 31,
+        "meetings": 56,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-apex-gaming:transfer-prospect-6-qkbk91",
+        "leftName": "Prilo",
+        "rightId": "club-apex-gaming",
+        "rightName": "Apex Gaming",
+        "since": 11,
+        "origin": "Apex Gaming 选择 Jarik 首发。青训选手 Prilo 在 Entry 位置没有等到机会，将另寻下家。",
+        "latest": "ESL Challenger League Season 40 · 入围赛，Apex Gaming 战胜了 Sovereign。",
+        "lastSeason": 20,
+        "leftWins": 7,
+        "rightWins": 14,
+        "meetings": 21,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 12,
+        "clubId": "club-south-surge",
+        "orgId": "club-south-surge",
+        "name": "南潮战队",
+        "region": "南美",
+        "tier": "youth",
+        "balance": -149,
+        "successorId": "club-south-surge@13",
+        "successorName": "南港俱乐部",
+        "successorRegion": "南美",
+        "successorTier": "youth"
+      }
+    },
+    {
+      "seed": 109,
+      "dynasty": {
+        "orgId": "club-dragon-corp",
+        "name": "龙腾电竞",
+        "start": 7,
+        "end": 9,
+        "majors": 2,
+        "eliteTitles": 7,
+        "label": "王朝",
+        "core": [
+          "Kiji",
+          "Lansei",
+          "Lanra",
+          "Yuumei",
+          "Frano"
+        ]
+      },
+      "legend": {
+        "playerId": "club-rift-academy:transfer-prospect-2-fnzx0g",
+        "name": "Skytrail",
+        "clubs": [
+          "火星电竞"
+        ],
+        "majors": 4,
+        "eliteTitles": 14,
+        "mvps": 15,
+        "majorMvps": 3,
+        "score": 145,
+        "firstSeason": 10,
+        "lastSeason": 20,
+        "status": "现役",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-sovereign",
+        "leftName": "Sovereign",
+        "rightId": "club-zenith-legacy",
+        "rightName": "天顶传承",
+        "since": 3,
+        "origin": "ESL Pro League Season 4决赛，天顶传承 战胜了 Sovereign。",
+        "latest": "IEM Melbourne Major 2045决赛，天顶传承 战胜了 Sovereign。",
+        "lastSeason": 20,
+        "leftWins": 19,
+        "rightWins": 23,
+        "meetings": 42,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-brazillian-dawn:transfer-prospect-5-12bwynw",
+        "leftName": "Cazito",
+        "rightId": "club-brazillian-dawn",
+        "rightName": "巴西黎明",
+        "since": 9,
+        "origin": "巴西黎明 选择 Rafatto 首发。青训选手 Cazito 在 IGL 位置没有等到机会，将另寻下家。",
+        "latest": "CS Asia Championships 2045 · 入围赛，巴西黎明 战胜了 峰力战队。",
+        "lastSeason": 20,
+        "leftWins": 9,
+        "rightWins": 11,
+        "meetings": 20,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 17,
+        "clubId": "club-eastwave",
+        "orgId": "club-eastwave",
+        "name": "东波电竞",
+        "region": "东南亚",
+        "tier": "youth",
+        "balance": -192,
+        "successorId": "club-eastwave@18",
+        "successorName": "夜航竞技",
+        "successorRegion": "东南亚",
+        "successorTier": "youth"
+      }
+    },
+    {
+      "seed": 110,
+      "dynasty": {
+        "orgId": "club-titan-corp",
+        "name": "Titan Corp",
+        "start": 8,
+        "end": 10,
+        "majors": 3,
+        "eliteTitles": 6,
+        "label": "王朝",
+        "core": [
+          "Henzo",
+          "Kylke",
+          "Draxel"
+        ]
+      },
+      "legend": {
+        "playerId": "club-neon-dynasty:starter-2",
+        "name": "Koya",
+        "clubs": [
+          "Neon Dynasty"
+        ],
+        "majors": 4,
+        "eliteTitles": 17,
+        "mvps": 14,
+        "majorMvps": 3,
+        "score": 151,
+        "firstSeason": 1,
+        "lastSeason": 11,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-arctic-surge",
+        "leftName": "极地浪潮",
+        "rightId": "club-meteor-prime",
+        "rightName": "流星主队",
+        "since": 2,
+        "origin": "PGL Dallas Major 2026决赛，流星主队 战胜了 极地浪潮。",
+        "latest": "FISSURE Playground #39 · 小组赛，极地浪潮 战胜了 流星主队。",
+        "lastSeason": 20,
+        "leftWins": 31,
+        "rightWins": 32,
+        "meetings": 63,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-regional-youth:transfer-prospect-14-8t95h5",
+        "leftName": "Naro",
+        "rightId": "club-regional-youth",
+        "rightName": "区域青训",
+        "since": 18,
+        "origin": "区域青训 选择 Lowburn 首发。青训选手 Naro 在 AWPer 位置没有等到机会，将另寻下家。",
+        "latest": "Regional Masters South America 2045 · 入围赛，草原荣耀 战胜了 区域青训。",
+        "lastSeason": 21,
+        "leftWins": 1,
+        "rightWins": 0,
+        "meetings": 1,
+        "intensity": "初生",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 17,
+        "clubId": "club-cyber-academy",
+        "orgId": "club-cyber-academy",
+        "name": "赛博学院",
+        "region": "亚太",
+        "tier": "pro",
+        "balance": -779,
+        "successorId": "club-cyber-academy@18",
+        "successorName": "星环之翼",
+        "successorRegion": "北美",
+        "successorTier": "semi-pro"
+      }
+    },
+    {
+      "seed": 111,
+      "dynasty": {
+        "orgId": "club-arctic-surge",
+        "name": "极地浪潮",
+        "start": 10,
+        "end": 12,
+        "majors": 5,
+        "eliteTitles": 2,
+        "label": "王朝",
+        "core": [
+          "Monat",
+          "Quickfrost",
+          "Westrock",
+          "Ashlane",
+          "Kad"
+        ]
+      },
+      "legend": {
+        "playerId": "club-arctic-surge:starter-3",
+        "name": "Westrock",
+        "clubs": [
+          "极地浪潮"
+        ],
+        "majors": 8,
+        "eliteTitles": 7,
+        "mvps": 9,
+        "majorMvps": 5,
+        "score": 154,
+        "firstSeason": 1,
+        "lastSeason": 14,
+        "status": "离开赛场",
+        "label": "传奇"
+      },
+      "club": {
+        "kind": "club",
+        "leftId": "club-titan-corp",
+        "leftName": "Titan Corp",
+        "rightId": "club-zenith-legacy",
+        "rightName": "天顶传承",
+        "since": 6,
+        "origin": "BLAST Bounty Season 11决赛，天顶传承 战胜了 Titan Corp。",
+        "latest": "Esports World Cup 2045 · 小组赛，Titan Corp 战胜了 天顶传承。",
+        "lastSeason": 20,
+        "leftWins": 24,
+        "rightWins": 28,
+        "meetings": 52,
+        "intensity": "宿敌",
+        "involvingPlayer": false
+      },
+      "player": {
+        "kind": "person",
+        "leftId": "club-meteor-prime:transfer-prospect-13-666mkt",
+        "leftName": "Lowdash",
+        "rightId": "club-meteor-prime",
+        "rightName": "流星主队",
+        "since": 17,
+        "origin": "流星主队 选择 Ironhawk 首发。青训选手 Lowdash 在 IGL 位置没有等到机会，将另寻下家。",
+        "latest": "City Masters Brno Last Call 2045 · 八强赛，夜航先锋 战胜了 流星主队。",
+        "lastSeason": 20,
+        "leftWins": 2,
+        "rightWins": 2,
+        "meetings": 4,
+        "intensity": "激烈",
+        "involvingPlayer": false
+      },
+      "closure": {
+        "season": 19,
+        "clubId": "club-cyber-academy",
+        "orgId": "club-cyber-academy",
+        "name": "赛博学院",
+        "region": "亚太",
+        "tier": "youth",
+        "balance": -1125,
+        "successorId": "club-cyber-academy@20",
+        "successorName": "长风雷霆",
+        "successorRegion": "中国",
+        "successorTier": "youth"
+      }
+    }
+  ]
+}

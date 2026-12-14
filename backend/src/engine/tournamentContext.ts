@@ -1,3 +1,4 @@
+import { PLANS_PER_YEAR } from '../../../shared/calendar.js';
 import {
   TOURNAMENT_CONTEXT_EVENTS,
   type TournamentContextEventDef,
@@ -16,6 +17,15 @@ import type {
   TournamentContextPhase,
 } from '../types.js';
 import { pendingAwayTournamentTravelContext } from './travel.js';
+
+const PRE_MATCH_EVENT_IDS = new Set(
+  TOURNAMENT_CONTEXT_EVENTS.filter((event) => event.contextPhase.includes('pre-match')).map((event) => event.id),
+);
+
+interface PrepSelection {
+  rng: () => number;
+  history: readonly { eventId: string; playedRound?: number; round?: number }[];
+}
 
 export function createTournamentContext(
   player: Player,
@@ -43,7 +53,11 @@ export function createTournamentContext(
   };
 }
 
-export function pickTournamentContextEvent(player: Player, aiEvents: EventDef[] = []): EventDef | null {
+export function pickTournamentContextEvent(
+  player: Player,
+  aiEvents: EventDef[] = [],
+  selection?: PrepSelection,
+): EventDef | null {
   const context = enqueueAiTournamentContextCandidates(player, aiEvents);
   if (!context) return null;
   if (!player.pendingMatch && context.phase !== 'post-match') return null;
@@ -56,12 +70,42 @@ export function pickTournamentContextEvent(player: Player, aiEvents: EventDef[] 
     .filter((ref) => !ref.expiresAtRound || ref.expiresAtRound >= player.round)
     .sort((a, b) => b.priority - a.priority);
 
+  const prep: { event: EventDef; priority: number }[] = [];
   for (const ref of queue) {
     const eventId = canonicalTournamentContextEventId(ref.eventId);
     if (context.consumedContextEventIds.includes(eventId)) continue;
+    // Signing up again should not replace a regular story with the same
+    // goal-setting discussion at every cup. Count weeks, not maps/choices.
+    if (eventId === 'tournament-context-goal-setting' && selection?.history.some((item) => {
+      const week = item.playedRound ?? item.round;
+      return item.eventId === eventId && week !== undefined && player.round + 1 - week < 12;
+    })) continue;
     const event = ref.generatedEvent ??
       TOURNAMENT_CONTEXT_EVENTS.find((candidate) => candidate.id === eventId);
-    if (event && tournamentContextEventMatches(event, player, context.phase)) return event;
+    if (!event || !tournamentContextEventMatches(event, player, context.phase)) continue;
+    if (context.phase !== 'pre-match' || !selection) return event;
+    if (ref.generatedEvent && !prep.length) return event;
+    prep.push({ event, priority: ref.priority });
+  }
+
+  if (prep.length && selection) {
+    // Ordinary events and signups can separate two tournaments by many weeks.
+    // Give the last optional preparation story a one-match break if possible.
+    const lastSeen = new Map<string, number>();
+    let previous: string | undefined;
+    selection.history.forEach(({ eventId }, index) => {
+      if (!PRE_MATCH_EVENT_IDS.has(eventId)) return;
+      previous = eventId;
+      lastSeen.set(eventId, index);
+    });
+    const fresh = prep.filter(({ event }) => event.id !== previous);
+    const available = fresh.length ? fresh : prep;
+    const best = available.filter(({ priority }) => priority === available[0]!.priority);
+    const recency = ({ event }: typeof best[number]) => lastSeen.get(event.id) ?? -1;
+    const oldest = Math.min(...best.map(recency));
+    const tied = best.filter((candidate) => recency(candidate) === oldest);
+    const index = tied.length === 1 ? 0 : Math.floor(selection.rng() * tied.length);
+    return (tied[index] ?? tied[0]!).event;
   }
 
   if (context.phase === 'pre-match') {
@@ -120,6 +164,10 @@ export function markTournamentContextEventConsumed(player: Player, eventId: stri
   const isContextEvent = canonicalEventId.startsWith('tournament-context-') ||
     context.contextEventQueue.some((ref) => canonicalTournamentContextEventId(ref.eventId) === canonicalEventId);
   if (!isContextEvent) return player;
+  if (context.phase === 'post-match' && !player.pendingMatch) {
+    // The queued stories describe alternatives for the same result.
+    return { ...player, tournamentContext: undefined };
+  }
 
   const consumed = context.consumedContextEventIds.includes(canonicalEventId)
     ? context.consumedContextEventIds
@@ -227,10 +275,10 @@ export function normalizeTournamentContextPhase(player: Player): TournamentConte
   const context = player.tournamentContext;
   const pendingMatch = player.pendingMatch;
   if (!context) return undefined;
-  if (!pendingMatch) return context.phase === 'post-match' ? context : context;
+  if (!pendingMatch) return context;
   const currentYear = player.year ?? 1;
   const currentWeek = player.week ?? 1;
-  const weeksUntilMatch = (pendingMatch.resolveYear - currentYear) * 48 + (pendingMatch.resolveWeek - currentWeek);
+  const weeksUntilMatch = (pendingMatch.resolveYear - currentYear) * PLANS_PER_YEAR + (pendingMatch.resolveWeek - currentWeek);
   const phase: TournamentContextPhase = weeksUntilMatch <= 0
     ? 'match'
     : weeksUntilMatch === 1

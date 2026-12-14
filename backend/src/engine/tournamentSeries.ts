@@ -1,7 +1,10 @@
 import type { Buff, EventDef, EventSequence } from '../types.js';
 import type { Tournament } from '../data/tournaments.js';
+import { MAP_POOL } from '../../../shared/mapPool.js';
+import type { RoundCall } from '../../../shared/roundCalls.js';
 
 export interface TournamentMapResult {
+  roundCall?: RoundCall;
   mapNumber: number;
   mapName: string;
   won: boolean;
@@ -25,17 +28,19 @@ export interface TournamentSeriesContext {
   opponentMapWins: number;
 }
 
-const DEFAULT_MAP_POOL = ['Mirage', 'Inferno', 'Nuke', 'Ancient', 'Anubis', 'Overpass', 'Vertigo'];
-
 export function createTournamentSeriesSequence(
   tournament: Tournament,
   stageIndex: number,
   seriesBuffSnapshot: Buff[] = [],
+  vetoMaps?: string[],
 ): EventSequence {
   const stage = tournament.bracket[stageIndex]!;
   const seriesType = stage.seriesType === 'bo5' ? 'bo5' : 'bo3';
   const maxMaps = seriesType === 'bo5' ? 5 : 3;
-  const mapPool = pickMapPool(stage.mapPool ?? DEFAULT_MAP_POOL, tournament.id, stageIndex, maxMaps);
+  const selected = vetoMaps?.slice(0, maxMaps);
+  const mapPool = selected && new Set(selected).size === maxMaps
+    ? selected
+    : pickMapPool(stage.mapPool ?? MAP_POOL, tournament.id, stageIndex, maxMaps);
   const context: TournamentSeriesContext = {
     tournamentId: tournament.id,
     stageIndex,
@@ -209,7 +214,7 @@ export function requiredWins(seriesType: 'bo3' | 'bo5'): number {
   return seriesType === 'bo5' ? 3 : 2;
 }
 
-function pickMapPool(pool: string[], tournamentId: string, stageIndex: number, maxMaps: number): string[] {
+function pickMapPool(pool: readonly string[], tournamentId: string, stageIndex: number, maxMaps: number): string[] {
   const offset = Math.abs(hash(`${tournamentId}:${stageIndex}`)) % pool.length;
   return Array.from({ length: maxMaps }, (_, index) => pool[(offset + index) % pool.length]!);
 }

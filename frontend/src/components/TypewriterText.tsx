@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface Props {
   text: string;
@@ -12,21 +12,19 @@ interface Props {
 
 export function TypewriterText({ text, charDelay = 25, pauseDelay = 60 }: Props) {
   const [displayed, setDisplayed] = useState('');
-  const prevTextRef = useRef('');
-
   useEffect(() => {
-    if (text === prevTextRef.current) return;
-    prevTextRef.current = text;
     setDisplayed('');
     let i = 0;
+    let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       if (i >= text.length) return;
       i++;
       setDisplayed(text.slice(0, i));
       const ch = text[i - 1] ?? '';
-      setTimeout(tick, /[，。！？…\s]/.test(ch) ? pauseDelay : charDelay);
+      timer = setTimeout(tick, /[，。！？…\s]/.test(ch) ? pauseDelay : charDelay);
     };
     tick();
+    return () => clearTimeout(timer);
   }, [text, charDelay, pauseDelay]);
 
   return <>{displayed}</>;

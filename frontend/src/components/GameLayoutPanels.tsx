@@ -1,12 +1,14 @@
 'use client';
 
-import { useState } from 'react';
-import type { CareerInsight, Player, RoundResult, SocialPost, Trait, WeeklyNewsItem } from '@/lib/types';
-import { STAGE_LABELS, formatTag } from '@/lib/format';
+import { dateLabel, shortDate } from '../../../shared/calendar';
 
-function pickRecommendation(insight: CareerInsight | null) {
-  return insight?.recommendations?.[0] ?? null;
-}
+import { useState } from 'react';
+import { eventDate } from '@/lib/careerReview';
+import { LeagueFeed } from './LeagueFeed';
+import worldStyles from './WorldExplorer.module.css';
+import { SeasonGoalCard } from './CareerInsightPanel';
+import type { CareerInsight, Player, RoundResult, SocialPost, Trait, WeeklyNewsItem } from '@/lib/types';
+import { computeDerivedStats, DERIVED_LABELS, EVENT_TYPE_LABELS, STAGE_LABELS, departureStatus, formatTag, localizeMoney } from '@/lib/format';
 
 function groupTags(tags: string[]) {
   const buckets = {
@@ -46,21 +48,21 @@ function TagChip({ label, tone = 'neutral' }: { label: string; tone?: 'neutral' 
   return <span className={`profile-chip ${tone}`}>{label}</span>;
 }
 
+const stabilizingFactors = new Set(['关键赛事夺冠', '关键赛事深轮', '近期状态火热', '赛事表现暂时稳住阵容']);
+
 function PendingDepartureAlert({ player }: { player: Player }) {
   const departure = player.pendingDeparture;
   if (!departure) return null;
 
   const target = (player.roster ?? []).find((tm) => tm.id === departure.slotId);
-  const roundsLeft = departure.departureRound - player.round;
   const pressure = departure.pressure ?? 0;
   const threshold = departure.pressureThreshold ?? 100;
   const isRevealed = Boolean(departure.revealed && target);
-  const timeText = roundsLeft <= 1 ? '即将爆发' : `${roundsLeft} 回合后可能爆发`;
-  const title = isRevealed
-    ? `${target!.name} 离队风险 · ${roundsLeft <= 1 ? '即将离队' : `${roundsLeft} 回合后`}`
-    : `队内离队传闻 · ${timeText}`;
+  const title = `${isRevealed ? target!.name + ' 离队风险' : '队内离队传闻'} · ${departureStatus(player)}`;
   const context = isRevealed
-    ? `${target!.name} 正在考虑 ${departure.destTeamName} 的邀请，可以在团队管理中尝试挽留。`
+    ? departure.retentionAttempted
+      ? `已尝试挽留 ${target!.name}，留意后续消息。`
+      : `${target!.name} 正在考虑 ${departure.destTeamName} 的邀请，可在团队管理中查看挽留条件。`
     : departure.rumorShown
       ? '队内已经出现转会传闻，但还没有明确是谁在接触外部队伍。等待相关事件确认后，才会开放具名挽留。'
       : '内部风险升高，转会传闻尚未浮出水面。';
@@ -72,45 +74,12 @@ function PendingDepartureAlert({ player }: { player: Player }) {
       <div className="profile-hint subtle">{context}</div>
       {departure.reasonTags?.length ? (
         <div className="profile-chip-group">
-          {departure.reasonTags.slice(0, 3).map((tag) => <TagChip key={tag} label={tag} tone="red" />)}
+          {departure.reasonTags.map((tag) => (
+            <TagChip key={tag} label={tag} tone={stabilizingFactors.has(tag) ? 'green' : 'red'} />
+          ))}
         </div>
       ) : null}
     </div>
-  );
-}
-
-export function CareerSuggestionStrip({ insight }: { insight: CareerInsight | null }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const recommendation = pickRecommendation(insight);
-  if (!insight || !recommendation) return null;
-
-  return (
-    <section className={`left-strip${collapsed ? ' collapsed' : ''}`}>
-      <button
-        type="button"
-        className="left-strip-toggle"
-        aria-label={collapsed ? '展开本周建议' : '收起本周建议'}
-        title={collapsed ? '展开本周建议' : '收起本周建议'}
-        onClick={() => setCollapsed((value) => !value)}
-      />
-      {collapsed ? (
-        <span className="left-strip-collapsed-label">本周建议</span>
-      ) : (
-        <>
-          <div className="left-strip-head">
-            <span className="left-strip-icon">💡</span>
-            <div>
-              <div className="left-strip-title">{recommendation.title}</div>
-              <div className="left-strip-subtitle">本周建议</div>
-            </div>
-            <span className={`left-strip-priority ${recommendation.priority}`}>{recommendation.priority === 'high' ? '高' : recommendation.priority === 'medium' ? '中' : '低'}</span>
-          </div>
-          <div className="left-strip-body">{recommendation.reason}</div>
-          <div className="left-strip-hint">{recommendation.expectedBenefit}</div>
-          {recommendation.tradeoff && <div className="left-strip-cost">代价：{recommendation.tradeoff}</div>}
-        </>
-      )}
-    </section>
   );
 }
 
@@ -132,7 +101,7 @@ export function CareerCalendarCard({
     <section className="panel-shell">
       <div className="panel-shell-head">
         <span className="panel-shell-title">赛事日历</span>
-        <span className="panel-shell-subtitle">未来 12 周赛程</span>
+        <span className="panel-shell-subtitle">近期赛程</span>
       </div>
       {slots.length > 0 && (
         <div className="panel-shell-band">
@@ -144,11 +113,11 @@ export function CareerCalendarCard({
       <div className="calendar-list">
         {visible.length > 0 ? visible.map((item) => (
           <div key={item.id} className="calendar-row">
-            <span className="calendar-week">第 {item.week} 周</span>
+            <span className="calendar-week">{shortDate(item.year ?? player.year, item.week, item.day)}</span>
             <span className={`calendar-tier tier-${item.tier}`}>{item.tier}</span>
             <span className="calendar-name">{item.name}</span>
             <span className={`calendar-action ${item.available === false ? 'locked' : 'open'}`}>
-              {item.available === false ? item.status : '可报名'}
+              {item.status ?? (item.available === false ? '无法报名' : '可报名')}
             </span>
           </div>
         )) : (
@@ -177,12 +146,12 @@ export function EventActivityPanel({
           {rows.length > 0 ? rows.map((r) => (
             <div key={`${r.round}-${r.eventId}`} className="timeline-row">
               <div className="timeline-top">
-                <span className="timeline-round">R{r.round}</span>
+                <span className="timeline-round">{eventDate(r)}</span>
                 <span className={`timeline-result ${r.success ? 'up' : 'down'}`}>{r.success ? '胜' : '负'}</span>
                 <span className="timeline-title">{r.eventTitle}</span>
               </div>
               <div className="timeline-desc">→ {r.choiceLabel}</div>
-              <div className="timeline-narrative">{r.narrative}</div>
+              <div className="timeline-narrative">{localizeMoney(r.narrative)}</div>
             </div>
           )) : <div className="panel-empty">还没有记录</div>}
         </div>
@@ -191,12 +160,43 @@ export function EventActivityPanel({
   );
 }
 
+const NEWS_SOURCES: Record<NonNullable<WeeklyNewsItem['source']>['kind'], string> = {
+  'world-tournament': '赛事报道',
+  'world-club-season': '俱乐部赛季',
+  'world-transfer': '转会市场',
+  broadcast: '赛事广播',
+};
+
+function newsSource(item: WeeklyNewsItem, expanded = false) {
+  if (item.eventId?.startsWith('annual-top:')) return '年度评选';
+  if (item.eventId?.startsWith('calendar:')) {
+    if (item.eventId.endsWith(':2')) return '媒体爆料';
+    if (item.eventId.endsWith(':4')) return '主办方公告';
+    return '赛程追踪';
+  }
+  if (item.eventId?.startsWith('club-news:')) {
+    const source = item.title.split('｜', 1)[0];
+    if (source === '官方公告' || source === '媒体爆料') return expanded ? source : '俱乐部动态';
+    return '联赛动态';
+  }
+  return item.source ? NEWS_SOURCES[item.source.kind] : expanded ? '新闻' : EVENT_TYPE_LABELS[item.type];
+}
+
 export function WorldNewsPanel({
+  sessionId,token,round,day,openRanking,openReport,
   weeklyNews,
+  weeklyNewsTotal,
   socialPosts,
   socialLoading,
 }: {
+  sessionId: string;
+  token?: string;
+  round: number;
+  day?: number;
+  openRanking: (season: number) => void;
+  openReport: (id: string, match?:string) => void;
   weeklyNews?: WeeklyNewsItem[];
+  weeklyNewsTotal?: number;
   socialPosts?: SocialPost[];
   socialLoading?: boolean;
 }) {
@@ -204,12 +204,16 @@ export function WorldNewsPanel({
   const newsRows = (weeklyNews ?? []).slice(-8).reverse();
 
   return (
-    <section className="event-activity-grid">
+    <section className={`event-activity-grid ${worldStyles.feed}`}>
       <div className="event-focus">
         <div className="panel-shell-head tight">
           <span className="panel-shell-title">世界新闻</span>
+          <button type="button" className={worldStyles.skipFeed} onClick={e=>{
+            e.currentTarget.closest('section')?.querySelector<HTMLSelectElement>('.event-feed select')?.focus();
+            e.currentTarget.closest('section')?.querySelector('.event-feed')?.scrollIntoView({block:'start'});
+          }}>社区动态 ↓</button>
           <span className="panel-shell-subtitle">
-            {weeklyNews?.length ? `最新 ${newsRows.length}/${weeklyNews.length}` : '外部赛况'}
+            {weeklyNews?.length ? `最新 ${newsRows.length}/${weeklyNewsTotal ?? weeklyNews.length}` : '外部赛况'}
           </span>
         </div>
         <div className="feed-scroll">
@@ -219,29 +223,27 @@ export function WorldNewsPanel({
                 key={item.id}
                 type="button"
                 className="feed-card feed-card-button"
-                onClick={() => setExpandedNewsId((current) => current === item.id ? null : item.id)}
+                aria-expanded={expandedNewsId === item.id}
+                onClick={() => item.eventId?.startsWith('annual-top:')
+                  ? openRanking(Number(item.eventId.split(':')[1]))
+                  : setExpandedNewsId((current) => current === item.id ? null : item.id)}
               >
                 <div className="feed-card-head">
                   <span className="feed-author">{item.title}</span>
-                  <span className="feed-role news">{item.type}</span>
+                  <span className="feed-role news">{newsSource(item)}</span>
                 </div>
-                <div className="feed-card-body">{item.narrative}</div>
+                <div className="feed-card-body">{localizeMoney(item.narrative)}</div>
+                {item.eventId?.startsWith('annual-top:') && <div className={worldStyles.jump}>查看榜单与讨论 →</div>}
                 {expandedNewsId === item.id ? (
                   <div className="news-detail">
                     <div className="news-detail-line">
                       <span className="news-detail-label">来源</span>
-                      <span>{item.source?.kind ?? '新闻'}</span>
+                      <span>{newsSource(item, true)}</span>
                     </div>
                     {item.source?.year && item.source?.week ? (
                       <div className="news-detail-line">
                         <span className="news-detail-label">时间</span>
-                        <span>Y{item.source.year} W{item.source.week}</span>
-                      </div>
-                    ) : null}
-                    {item.source?.tournamentId ? (
-                      <div className="news-detail-line">
-                        <span className="news-detail-label">赛事</span>
-                        <span>{item.source.tournamentId}</span>
+                        <span>{dateLabel(item.source.year, item.source.week, item.source.day)}</span>
                       </div>
                     ) : null}
                     {item.report?.kind === 'world-tournament' ? (
@@ -255,11 +257,11 @@ export function WorldNewsPanel({
                           <span>{item.report.scoreline ?? '未披露'}</span>
                         </div>
                         <div className="news-detail-line">
-                          <span className="news-detail-label">冠军</span>
+                          <span className="news-detail-label">胜方</span>
                           <span>{item.report.champion ?? '未知'}</span>
                         </div>
                         <div className="news-detail-line">
-                          <span className="news-detail-label">亚军</span>
+                          <span className="news-detail-label">负方</span>
                           <span>{item.report.runnerUp ?? '未知'}</span>
                         </div>
                         {item.report.darkHorse ? (
@@ -292,30 +294,8 @@ export function WorldNewsPanel({
         </div>
       </div>
 
-      <div className="event-feed">
-        <div className="panel-shell-head tight">
-          <span className="panel-shell-title">社区动态</span>
-          <span className="panel-shell-subtitle">内部滚动</span>
-        </div>
-        <div className="feed-scroll">
-          {socialLoading ? (
-            <div className="panel-empty">加载中…</div>
-          ) : socialPosts && socialPosts.length > 0 ? (
-            socialPosts.map((post, i) => (
-              <div key={`${post.handle}-${post.authorType}-${i}`} className="feed-card">
-                <div className="feed-card-head">
-                  <span className="feed-author">{post.author}</span>
-                  <span className="feed-handle">{post.handle}</span>
-                  <span className={`feed-role ${post.authorType}`}>{post.authorType}</span>
-                </div>
-                <div className="feed-card-body">{post.content}</div>
-              </div>
-            ))
-          ) : (
-            <div className="panel-empty">暂无社区动态</div>
-          )}
-        </div>
-      </div>
+      <LeagueFeed sessionId={sessionId} token={token} round={round} day={day} socialPosts={socialPosts}
+        socialLoading={socialLoading} openRanking={openRanking} openReport={openReport}/>
     </section>
   );
 }
@@ -332,12 +312,24 @@ export function PlayerProfilePanel({
   const playerTraits = player.traits
     .map((id) => traits.find((t) => t.id === id))
     .filter((t): t is Trait => Boolean(t));
-  const grouped = groupTags(player.tags);
+  const abilities = computeDerivedStats(player.stats);
+  const grouped = groupTags(player.tags.filter((tag) =>
+    tag !== 'club-rejected-notify' || (!player.team && !player.pendingApplication && !player.pendingOffer)));
   const milestone = insight?.milestones?.[0] ?? null;
-  const pendingDeparture = player.pendingDeparture;
+  const pendingDeparture = player.pendingDeparture?.rumorShown || player.pendingDeparture?.revealed;
+  const risks = insight?.risks.filter((risk) => risk.id !== 'loss-streak' && risk.id !== 'low-ap') ?? [];
 
   return (
     <section className="profile-panel">
+      <div className="profile-card">
+        <div className="profile-card-head"><span className="profile-card-title">当前能力</span></div>
+        <div className="profile-abilities">
+          {(Object.keys(abilities) as (keyof typeof abilities)[]).map(key => <div key={key}>
+            <span>{DERIVED_LABELS[key]}</span><strong>{abilities[key]}</strong>
+            <div className="hud-stat-bar"><div className="hud-stat-bar-fill high" style={{ width: abilities[key] + '%' }}/></div>
+          </div>)}
+        </div>
+      </div>
       <div className="profile-card">
         <div className="profile-card-head">
           <span className="profile-card-title">生涯战绩</span>
@@ -374,6 +366,8 @@ export function PlayerProfilePanel({
         </div>
       </div>
 
+      <SeasonGoalCard goal={insight?.seasonGoal} />
+
       {milestone && (
         <div className="profile-card">
           <div className="profile-card-head">
@@ -390,8 +384,18 @@ export function PlayerProfilePanel({
         <div className="profile-card-head">
           <span className="profile-card-title">风险预警</span>
         </div>
+        {!pendingDeparture && player.consecutiveLosses < 2 && !risks.length && (
+          <div className="profile-hint">暂无风险提示</div>
+        )}
+        {risks.map((risk) => (
+          <div className={`profile-alert ${risk.severity}`} key={risk.id}>
+            <div className="profile-alert-title">{risk.title}</div>
+            <div className="profile-hint">{risk.reason}</div>
+            <div className="profile-hint subtle">{risk.suggestedMitigation}</div>
+          </div>
+        ))}
         {pendingDeparture && <PendingDepartureAlert player={player} />}
-        {player.consecutiveLosses > 0 && (
+        {player.consecutiveLosses >= 2 && (
           <div className="profile-alert danger">
             <div className="profile-alert-title">连续失利警告</div>
             <div className="profile-hint">已连续失利 {player.consecutiveLosses} 场</div>

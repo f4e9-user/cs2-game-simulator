@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getTournament } from '../../data/tournaments.js';
-import { applyChoice, createSession, initPlayer } from '../gameEngine.js';
+import { applyChoice, createSession, endActionPhase, initPlayer } from '../gameEngine.js';
 import { pickEvent, toPublicEvent } from '../events.js';
 import { createTournamentContext, pickTournamentContextEvent, recordTournamentContextMatchResult } from '../tournamentContext.js';
 import type { EventDef, MatchStats, PendingMatch, Player, Stage } from '../../types.js';
@@ -57,6 +57,12 @@ function awayPendingMatch(): PendingMatch {
     resolveWeek: 6,
     stageIndex: 0,
   };
+}
+
+function beforeMatch(pm = awayPendingMatch(), stage: Stage = 'rookie'): Player {
+  const p = { ...player(), week: pm.resolveWeek - 1, pendingMatch: pm, stage };
+  p.tournamentContext = createTournamentContext(p, pm, getTournament(pm.tournamentId)!);
+  return p;
 }
 
 function teamPlayer(overrides: Partial<Player> = {}): Player {
@@ -140,6 +146,29 @@ function queuedPostMatchIds(p: Player): string[] {
 }
 
 describe('tournament context events', () => {
+  it('spaces out the signup discussion by weeks, including weeks with many maps', () => {
+    const pm = pendingMatch();
+    const p = { ...player(), round: 16, pendingMatch: pm };
+    p.tournamentContext = createTournamentContext(p, pm, getTournament(pm.tournamentId)!);
+    const id = 'tournament-context-goal-setting';
+    const pick = (playedRound: number) => pickTournamentContextEvent(p, [], {
+      history: [{ eventId: id, playedRound }, ...Array(18).fill({ eventId: 'map' })],
+      rng: () => 0,
+    });
+    expect(pick(6)).toBeNull();
+    expect(pick(5)?.id).toBe(id);
+  });
+
+  it('offers one debrief after elimination when there is no pending draw', () => {
+    const p = playerWithPostMatchContext(matchStats(), { finalStage: true });
+    p.pendingMatch = null;
+    const session = createSession(p, 1);
+    const event = pickEvent({ player: p, session, recentEventIds: [], rng: () => 0.1 })!;
+    expect(queuedPostMatchIds(p)).toContain(event.id);
+    const after = applyChoice({ ...session, phase: 'event', currentEvent: toPublicEvent(event) }, event.choices[0]!.id);
+    expect(after.session.player.tournamentContext).toBeUndefined();
+  });
+
   it('picks tournament context before default prep during pending match', () => {
     const t = getTournament('y1-c-01');
     expect(t).toBeDefined();
@@ -295,6 +324,55 @@ describe('tournament context events', () => {
     expect(event?.id).toBe('tournament-context-travel-hotel-noise');
   });
 
+  it('uses the seeded roll to break travel ties and remembers the last prep across weeks', () => {
+    const p = beforeMatch();
+    const session = createSession(p, 1);
+    const pick = (roll: number) => pickEvent({
+      player: p, session, recentEventIds: session.history.slice(-2).map((r) => r.eventId), rng: () => roll,
+    })!;
+    expect(pick(0.9).id).toBe('tournament-context-travel-temp-training-room');
+    const hotel = pick(0.1);
+    expect(hotel.id).toBe('tournament-context-travel-hotel-noise');
+    const { result } = applyChoice({
+      ...session, phase: 'event', currentEvent: toPublicEvent(hotel),
+    }, hotel.choices[0]!.id);
+    session.history = [
+      result,
+      { ...result, eventId: 'tournament-y1-c-02--0' },
+      { ...result, eventId: 'tournament-context-goal-setting' },
+    ];
+    expect(pick(0.1).id).toBe('tournament-context-travel-temp-training-room');
+    expect(endActionPhase(session).pickedEvent?.id).toBe('tournament-context-travel-temp-training-room');
+  });
+
+  it('rotates the three eligible travel stories before repeating one', () => {
+    const history: { eventId: string }[] = [];
+    for (let i = 0; i < 4; i++) {
+      const event = pickTournamentContextEvent(beforeMatch(awayPendingMatch(), 'youth'), [], { rng: () => 0, history });
+      history.push({ eventId: event!.id });
+    }
+    expect(history.map(({ eventId }) => eventId)).toEqual([
+      'tournament-context-travel-hotel-noise',
+      'tournament-context-travel-temp-training-room',
+      'tournament-context-travel-jet-lag',
+      'tournament-context-travel-hotel-noise',
+    ]);
+  });
+
+  it('gives the only travel story a break, then restores its priority', () => {
+    const p = beforeMatch(awayPendingMatch());
+    const training = 'tournament-context-travel-temp-training-room';
+    p.tournamentContext!.consumedContextEventIds = [training];
+    const hotel = 'tournament-context-travel-hotel-noise';
+    const baseline = 'tournament-context-baseline-prep';
+    const pick = (...recentEventIds: string[]) => pickEvent({ player: p, recentEventIds, rng: () => 0.9 })?.id;
+    expect(pick()).toBe(hotel);
+    expect(pick(hotel)).toBe(baseline);
+    expect(pick(hotel, baseline)).toBe(hotel);
+    p.tournamentContext!.consumedContextEventIds = [training, baseline];
+    expect(pick(hotel)).toBe(hotel);
+  });
+
   it('enqueues and consumes ai tournament-context events', () => {
     const t = getTournament('y1-c-01')!;
     const pm = pendingMatch();
@@ -318,6 +396,9 @@ describe('tournament context events', () => {
         },
       ],
     };
+    expect(pickEvent({
+      player: beforeMatch(), recentEventIds: [], aiEvents: [aiEvent], rng: () => 0,
+    })?.id).toBe(aiEvent.id);
     const p = {
       ...player(),
       pendingMatch: pm,

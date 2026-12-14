@@ -1,0 +1,27 @@
+.panel, .form, .review { display: grid; min-width: 0; gap: 10px; }
+.panel { font-size: 13px; line-height: 1.55; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: var(--text); }
+.panel > .row > div > span, .panel p, .history { font-size: 12px; color: var(--fg-1); }
+.panel p { margin: 0; }
+.panel strong { display: block; font-size: 15px; }
+.row, .options, .actions { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+.options { gap: 6px; }
+.options button, .actions button { flex: 1 1 auto; }
+.options button, .panel input[type="number"] { background: var(--row); border: 1px solid var(--border); border-radius: 7px; color: var(--text); padding: 8px; font: inherit; }
+.options button:enabled, .history summary { cursor: pointer; }
+.options button[aria-pressed="true"] { border-color: var(--ability); background: var(--surface-2); color: var(--ability); }
+.form { border: none; padding: 0; margin: 0; }
+.form input { width: 100%; min-width: 0; display: block; margin: 4px 0 0; accent-color: var(--ability); }
+.form input[type="range"] { cursor: pointer; height: 22px; }
+.news { border-left: 2px solid var(--brand); padding-left: 9px; }
+.history .row { margin-top: 5px; }
+.history summary { color: var(--ability); }
+.chart { display: block; width: 100%; height: 84px; margin-top: 5px; }
+.chart polyline { stroke: currentColor; vector-effect: non-scaling-stroke; stroke-width: 2px; fill: none; }
+.stock { color: var(--ability); }
+.fund, .panel .warn { color: var(--gold); }
+.review, .completed { background: var(--row); border-radius: 8px; padding: 10px; gap: 2px; }
+.panel .up { color: var(--success); }
+.panel .down { color: var(--danger); }
+@media (pointer: coarse) {
+  .options button, .actions button, .form input, .history summary { min-height: 42px; }
+}

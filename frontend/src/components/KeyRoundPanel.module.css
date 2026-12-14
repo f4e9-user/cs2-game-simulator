@@ -1,0 +1,156 @@
+.panel {
+  display: grid;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.board {
+  padding: 12px 14px;
+  background: var(--row);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+.meta strong {
+  color: var(--fg-1);
+  font-family: var(--mono);
+}
+
+.score {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 8px;
+  font-weight: 700;
+}
+
+.score b {
+  font: 700 26px/1 var(--mono);
+}
+
+.score span:first-child {
+  text-align: right;
+}
+
+.score span:first-child,
+.score b:first-of-type {
+  color: var(--ability);
+}
+
+.score small {
+  color: var(--fg-2);
+  font-size: 18px;
+}
+
+.board p {
+  margin: 0 0 10px;
+  text-align: center;
+  color: var(--fg-1);
+}
+
+.coach {
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--fg-1);
+}
+
+.coach strong,
+.options small {
+  color: var(--green);
+}
+
+.options {
+  display: grid;
+  gap: 6px;
+}
+
+.panel button {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  font: inherit;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.options button {
+  display: flex;
+  text-align: left;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  background: var(--surface);
+}
+
+.options button.suggested {
+  border-color: color-mix(in srgb, var(--green) 50%, var(--border));
+}
+
+.options strong {
+  min-width: 92px;
+}
+
+.options small {
+  margin-left: 6px;
+}
+
+.options span {
+  color: var(--fg-2);
+  font-size: 12px;
+  flex: 1 1 200px;
+  line-height: 1.55;
+}
+
+.panel .quick {
+  background: transparent;
+  color: var(--fg-1);
+}
+
+.panel button:enabled:hover,
+.panel button:focus-visible {
+  border-color: var(--ability);
+  background: var(--surface-2);
+}
+
+.panel button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.delta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  align-items: baseline;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-2);
+  margin: 3px 0 7px;
+  overflow-wrap: anywhere;
+}
+
+.delta b {
+  color: var(--amber);
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+
+.delta b[data-won='true'] {
+  color: var(--green);
+}

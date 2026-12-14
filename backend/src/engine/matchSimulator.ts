@@ -1,26 +1,21 @@
-import type { Player, Teammate } from '../types.js';
+import type { MatchStats, Player, Teammate } from '../types.js';
 import type {
   TournamentEntryType,
   TournamentProgressionTier,
   TournamentTier,
 } from '../data/tournaments.js';
 import { calcSynergyBonus, calcTeamChemistryModifier, deriveTeamChemistry } from './synergy.js';
+import { rosterSkills } from './npcDevelopment.js';
 import { roleFitScore } from '../data/roleProfiles.js';
 import { applyAgeToStats } from './age.js';
+import { prepareKeyRound, type MapRoundContext } from './keyRounds.js';
 
-export interface MatchStats {
-  kills: number;
-  deaths: number;
-  assists: number;
-  headshotRate: number; // 0.0 – 1.0
-  rating: number;       // HLTV-style, e.g. 1.23
-  teamScore: number;    // player side rounds won
-  enemyScore: number;   // enemy side rounds won
-}
+export type { MatchStats } from '../types.js';
 
 export interface MatchSimResult extends MatchStats {
   won: boolean;
   summary: string;
+  opponentName?: string;
   feelDelta: number;
   tiltDelta: number;
   fatigueDelta: number;
@@ -29,12 +24,14 @@ export interface MatchSimResult extends MatchStats {
 }
 
 export interface MatchContext {
+  map?: MapRoundContext;
   tier: TournamentTier;
   progressionTier: TournamentProgressionTier;
   entryType: TournamentEntryType;
   stageIndex: number;
   effectiveDifficulty: number;
   opponent?: {
+    name?: string;
     power: number;
     vrsScore: number;
     form: number;
@@ -99,7 +96,7 @@ function expectedRosterPowerByTier(progressionTier: TournamentProgressionTier, s
   }
 }
 
-function rosterAveragePower(roster: Teammate[]): number {
+function rosterAveragePower(roster: Pick<Teammate, 'stats'>[]): number {
   const total = roster.reduce((sum, tm) => (
     sum +
     tm.stats.agility * 0.45 +
@@ -116,24 +113,40 @@ function pickupTeamPower(context: MatchContext): number {
   return 35;
 }
 
-function deriveEnemyPower(context: MatchContext): number {
-  const base = 25 + context.effectiveDifficulty * 8;
+// 场上五人实力之外，世界战力还包含状态、默契、信任和近期剧情。
+// 同一档赛事里比较对手与该档常见战力的差距，避免状态被计算两次。
+const OPPONENT_POWER_BY_TIER: Record<TournamentProgressionTier, number> = {
+  c: 6,
+  b: 8,
+  a: 11,
+  's-qualifier': 12,
+  's-main': 15,
+  major: 16,
+};
+
+export function deriveEnemyPower(
+  context: Pick<MatchContext, 'progressionTier' | 'stageIndex' | 'effectiveDifficulty' | 'opponent'>,
+): number {
+  // effectiveDifficulty 已含阶段难度。两轮杯赛从入围赛直接跳到 BO3 决赛，
+  // 这里把这一步的强度差从 16 收窄到 12，仍保留难度更高的 B 级赛事。
+  const shortCupFinal = context.stageIndex === 1 &&
+    (context.progressionTier === 'c' || context.progressionTier === 'b');
+  const base = 25 + context.effectiveDifficulty * 8 - (shortCupFinal ? 4 : 0);
   if (!context.opponent) return clamp(base, 20, 90);
-  const opponent = context.opponent;
-  const powerComponent = (opponent.power - 8) * 3;
-  const formComponent = opponent.form / 12;
-  const stageComponent = Math.max(0, context.stageIndex) * 1.5;
-  return clamp(base + powerComponent + formComponent + stageComponent, 20, 90);
+  const difference = context.opponent.power - OPPONENT_POWER_BY_TIER[context.progressionTier];
+  // 战力差距越大，边际影响越小。极端连胜状态最多改变单图胜率 15 个百分点。
+  const adjustment = 9 * Math.tanh(difference / 9);
+  return clamp(base + adjustment, 20, 90);
 }
 
-function roleMatchModifiers(player: Player): { personalPower: number; teamPower: number; rating: number; summary: string | null } {
-  if (!player.activeRole) return { personalPower: 0, teamPower: 0, rating: 0, summary: null };
-  const fit = roleFitScore(player, player.activeRole);
+function roleMatchModifiers(player: Player, role: Player['activeRole']): { personalPower: number; teamPower: number; rating: number; summary: string | null } {
+  if (!role) return { personalPower: 0, teamPower: 0, rating: 0, summary: null };
+  const fit = roleFitScore(player, role);
   const fitDelta = clamp((fit - 60) / 20, -1, 1);
   const crystallized = player.roleCrystallized ? 0.5 : 0;
   const pressure = player.tags.includes('role-confusion') || player.roleTransition ? -0.5 : 0;
   const base = clamp(fitDelta + crystallized + pressure, -1, 1);
-  switch (player.activeRole) {
+  switch (role) {
     case 'IGL':
       return { personalPower: 0, teamPower: base * 2, rating: 0, summary: '指挥位影响队伍节奏' };
     case 'Support':
@@ -143,11 +156,19 @@ function roleMatchModifiers(player: Player): { personalPower: number; teamPower:
     case 'Entry':
       return { personalPower: base * 1.5, teamPower: 0, rating: 0.02 * base, summary: '突破手影响开局主动权' };
     case 'Lurker':
-      return { personalPower: base, teamPower: base, rating: 0.015 * base, summary: '自由人影响信息差和残局' };
+      return { personalPower: base, teamPower: base, rating: 0.015 * base, summary: '潜伏位影响信息差和残局' };
   }
 }
 
 export function deriveTeamPower(player: Player, context: MatchContext): number {
+  const squad = player.team ? undefined : player.amateur;
+  if (squad?.members.length === 4) {
+    const lineup = squad.members.map(p => ({ stats: rosterSkills(p) }));
+    const expected = expectedRosterPowerByTier(context.progressionTier, context.stageIndex);
+    const skill = clamp((rosterAveragePower(lineup) - expected) * 3, -12, 12);
+    const cohesion = (squad.cohesion - 50) * 0.14;
+    return clamp(pickupTeamPower(context) + skill + cohesion, 20, 70);
+  }
   const roster = player.roster ?? [];
   if (!player.team || roster.length === 0) return pickupTeamPower(context);
 
@@ -160,12 +181,7 @@ export function deriveTeamPower(player: Player, context: MatchContext): number {
   return clamp(50 + rosterPower + synergyPower + chemistryPower, 20, 80);
 }
 
-export function simulateMatch(
-  player: Player,
-  contextOrDifficulty: MatchContext | number,
-  rng: () => number,
-): MatchSimResult {
-  const context = normalizeMatchContext(contextOrDifficulty);
+function matchStrength(player: Player, context: MatchContext) {
   const { volatile } = player;
   const stats = applyAgeToStats(player.stats, player.age);
   const { feel, tilt, fatigue } = volatile;
@@ -178,24 +194,59 @@ export function simulateMatch(
   const feelEffect = feel * 3;
   const fatigueDebuff = Math.max(0, (fatigue - 60) * 0.2);
   const tiltDebuff = tilt * 3;
-  const roleMods = roleMatchModifiers(player);
-  const personalPower = Math.max(5, Math.min(99,
-    aimBase + feelEffect - fatigueDebuff - tiltDebuff,
-  )) + roleMods.personalPower;
-  const teamPower = deriveTeamPower(player, context) + roleMods.teamPower;
+  const amateur = player.team ? undefined : player.amateur;
+  const role = amateur?.role ?? player.activeRole;
+  const roleMods = roleMatchModifiers(player, role);
+  const expertise = player.development?.form;
+  const pressure = context.progressionTier === 'major' || context.progressionTier === 's-main' || player.stress >= 55;
+  const composure = pressure ? (expertise?.composure ?? 0) * 0.045 : 0;
+  const coordination = amateur || player.roster?.length ? (expertise?.synergy ?? 0) * 0.035 : 0;
+  const calling = (expertise?.calling ?? 0) * (role === 'IGL' || role === 'Support' ? 0.05 : 0.02);
+  const currentAim = aimBase + feelEffect - fatigueDebuff - tiltDebuff + (expertise?.duel ?? 0) * 0.04 + composure;
+  const personalPower = clamp(currentAim, 5, 99) + roleMods.personalPower;
+  const teamPower = deriveTeamPower(player, context) + roleMods.teamPower + coordination + calling;
+
+  // 辅助和指挥也可以靠道具配合、临场判断补足枪法差距。保留原有的
+  // 枪法路线，战术贡献仅用于胜负，不会凭空增加击杀或爆头。
+  const composureBase = (stats.mentality * 0.7 + stats.experience * 0.3) / 20 * 100;
+  const tacticalPower = role === 'Support'
+    ? (decisionBase + composureBase) / 2
+    : role === 'IGL' ? decisionBase : aimBase;
+  const tacticalContribution = Math.max(0, tacticalPower - aimBase) * 0.7;
+  const impactPower = clamp(currentAim + tacticalContribution, 5, 99) + roleMods.personalPower;
 
   // ── 对手强度 ──────────────────────────────────────────────────
   const enemyPower = deriveEnemyPower(context);
 
   // ── 胜率 ──────────────────────────────────────────────────────
   const weights = matchWeights(context.progressionTier);
-  const matchPower = personalPower * weights.personal + teamPower * weights.team;
+  const matchPower = impactPower * weights.personal + teamPower * weights.team;
   const powerAdv = matchPower - enemyPower;
   const stabilityBonus = (stats.mentality / 20 - 0.5) * 0.08;
   const matchWinrateDelta = activeMatchBuffs.reduce((sum, buff) => sum + (buff.matchWinrateDelta ?? 0), 0);
-  const winProb = Math.max(0.05, Math.min(0.95,
-    0.5 + powerAdv / 60 + stabilityBonus + matchWinrateDelta,
+  // A star can carry a map. Four inexperienced teammates still have to win
+  // their own duels and play the objective, particularly over a long Major.
+  let ceiling = 0.95;
+  if (context.progressionTier === 'major') {
+    const lineup = player.team && player.roster?.length ? rosterAveragePower(player.roster) : 0;
+    const opposition = Math.min(14, context.opponent?.power ?? 14);
+    const deficit = Math.max(0, opposition - lineup - 3);
+    ceiling = 0.05 + 0.9 * Math.exp(-0.32 * deficit);
+  }
+  const winProb = Math.max(0.05, Math.min(ceiling,
+    0.5 + powerAdv / 60 + stabilityBonus + matchWinrateDelta + (context.map?.advantage ?? 0) * 0.05,
   ));
+  return { winProb, stats, activeMatchBuffs, personalPower, decisionBase, enemyPower, roleMods, feel };
+}
+
+export function previewMatchRound(player: Player, context: MatchContext) {
+  if (!context.map) return undefined;
+  return prepareKeyRound(player, context.map, matchStrength(player, context).winProb).preview;
+}
+
+// Older callers without a scheduled map (e.g. emergency substitutions) keep
+// their original RNG sequence and do not generate a fictional player call.
+function simpleScore(winProb: number, rng: () => number) {
   const won = rng() < winProb;
 
   // ── 比分（先到 13 局）：强弱差影响分差，爆冷局通常更接近 ─────────────
@@ -210,6 +261,22 @@ export function simulateMatch(
   const loserScore = clamp(13 - margin, 2, 11);
   const enemyScore = won ? loserScore : 13;
   const teamScore = won ? 13 : loserScore;
+  return { won, teamScore, enemyScore };
+}
+
+export function simulateMatch(
+  player: Player,
+  contextOrDifficulty: MatchContext | number,
+  rng: () => number,
+  choiceId = 'match-play',
+): MatchSimResult {
+  const context = normalizeMatchContext(contextOrDifficulty);
+  const { winProb, stats, activeMatchBuffs, personalPower, decisionBase, enemyPower, roleMods, feel } =
+    matchStrength(player, context);
+  const roundCall = context.map ? prepareKeyRound(player, context.map, winProb).resolve(choiceId) : undefined;
+  const { won, teamScore, enemyScore } = roundCall
+    ? { won: roundCall.mapWon, teamScore: roundCall.finalTeamScore, enemyScore: roundCall.finalEnemyScore }
+    : simpleScore(winProb, rng);
   const totalRounds = teamScore + enemyScore;
 
   // ── 个人 K / D / A：按每回合参与生成，避免短局被 K/D 下限抬高 ───────
@@ -219,12 +286,22 @@ export function simulateMatch(
   const enemyPressure = enemyPower / 100;
   const lostRoundPressure = enemyScore / totalRounds;
 
-  const kpr = clamp(
-    0.58 +
+  // Open-circuit opponents vary widely in strength. Judge the player's
+  // output relative to that field, with more variance in short series.
+  // Keep the same random draw and the already resolved map result.
+  const performance = rng() - 0.5;
+  const openCircuit = !player.team && player.amateur;
+  const kpr = clamp(openCircuit ?
+    0.65 +
+      (aimScore - enemyPressure) * 0.52 +
+      (decisionScore - enemyPressure) * 0.12 +
+      (won ? 0.04 : -0.03) +
+      performance * (totalRounds < 22 ? 0.58 : 0.46)
+    : 0.58 +
       (aimScore - 0.50) * 0.35 +
       (decisionScore - 0.50) * 0.10 +
       (won ? 0.04 : -0.03) +
-      (rng() - 0.5) * 0.16,
+      performance * 0.16,
     0.25,
     1.10,
   );
@@ -281,8 +358,9 @@ export function simulateMatch(
 
   // ── 状态变化 ─────────────────────────────────────────────────
   const ratingVsAvg = rating - 1.0;
-  // feelDelta: 0.5 步进，由表现驱动
-  const feelDelta = Math.max(-2, Math.min(2, Math.round(ratingVsAvg * 3 * 2) / 2));
+  // 新人或辅助赢图时也可能低于 1.0 Rating。赢图保底稳住手感，
+  // 避免在 BO3 中越赢越冷；高表现仍能进一步提升手感。
+  const feelDelta = clamp(Math.round(ratingVsAvg * 3 * 2) / 2, won ? 0 : -2, 2);
   // fatigueDelta: 比赛消耗，20–32
   const fatigueMultiplier = product(activeMatchBuffs
     .map((buff) => buff.matchFatigueMultiplier)
@@ -294,14 +372,19 @@ export function simulateMatch(
   if (!won && winProb > 0.80) tiltDelta += 1;
   if (won && winProb < 0.35) tiltDelta -= 1; // 逆转胜 → 反而平稳
 
+  const opponentName = context.opponent?.name ?? player.pendingMatch?.opponent?.name;
   const summary = buildSummary(
     { kills, deaths, assists, headshotRate, rating, teamScore, enemyScore },
     player,
     won,
     fatigueDelta,
     winProb,
+    opponentName,
   );
   const roleSummary = roleMods.summary ? ` ${roleMods.summary}。` : '';
+  const callSummary = roundCall
+    ? `${roundCall.mapName} 第 ${roundCall.round} 回合，${roundCall.manual ? '你选择' : '队伍采用'}「${roundCall.choice}」，${roundCall.roundWon ? '拿下' : '丢掉'}这一分。`
+    : '';
 
   return {
     won,
@@ -312,12 +395,27 @@ export function simulateMatch(
     rating,
     teamScore,
     enemyScore,
-    summary: summary + roleSummary,
+    summary: callSummary + summary + roleSummary,
+    ...(roundCall ? { roundCall } : {}),
+    opponentName,
     feelDelta,
     tiltDelta,
     fatigueDelta,
     winProb,
   };
+}
+
+export function matchScoreLine(
+  teamScore: number,
+  enemyScore: number,
+  won: boolean,
+  opponentName?: string,
+  upset = false,
+): string {
+  const result = opponentName
+    ? `${won ? '击败' : '不敌'} ${opponentName}`
+    : won ? '取胜' : '落败';
+  return `以 ${teamScore}:${enemyScore} ${upset ? '爆冷' : ''}${result}。`;
 }
 
 function buildSummary(
@@ -326,78 +424,33 @@ function buildSummary(
   won: boolean,
   fatigueDelta: number,
   winProb: number,
+  opponentName?: string,
 ): string {
   const { kills, deaths, assists, headshotRate, rating, teamScore, enemyScore } = stats;
   const { feel, tilt, fatigue } = player.volatile;
-  const hsrPct = Math.round(headshotRate * 100);
-  const scoreStr = `${teamScore}:${enemyScore}`;
-  const parts: string[] = [];
+  const upset = won ? winProb < 0.4 : winProb > 0.7;
+  const parts = [`你们${matchScoreLine(teamScore, enemyScore, won, opponentName, upset)}`];
 
-  // 1. 赛前状态
-  if (feel >= 2) {
-    parts.push('手感极其火爆，准星仿佛有自己的意志');
-  } else if (feel >= 1) {
-    parts.push('状态不错，手感跟上了');
-  } else if (feel <= -2) {
-    parts.push('手感冰冷，对枪总是慢半拍');
+  // Feel is the form going into the match. Rating measures the actual outing.
+  if (feel >= 1) {
+    const form = feel >= 2 ? '火热' : '不错';
+    parts.push(`你赛前手感${form}${rating < 1 ? '，但没能把这种状态带进比赛' : ''}。`);
   } else if (feel <= -1) {
-    parts.push('状态有些偏差');
+    parts.push(`你赛前手感偏冷${rating >= 1 ? '，但在比赛中找回了节奏' : ''}。`);
   }
 
-  if (tilt >= 2) {
-    parts.push('心态有些失稳，关键局出现了不该有的失误');
-  }
+  const performance = rating >= 1.5 ? '表现抢眼'
+    : rating >= 1.2 ? '发挥出色'
+    : rating >= 1 ? '发挥稳定'
+    : rating >= 0.85 ? '表现平平'
+    : '发挥欠佳';
+  const headshots = rating >= 1.2 ? `，爆头率 ${Math.round(headshotRate * 100)}%` : '';
+  parts.push(`本场你${performance}，${kills} 杀 ${deaths} 死 ${assists} 助攻${headshots}，Rating ${rating.toFixed(2)}。`);
 
-  if (fatigue >= 80) {
-    parts.push('体能严重透支，后程已是强撑');
-  } else if (fatigue >= 65) {
-    parts.push('中后程明显感到疲惫');
-  }
+  if (tilt >= 2) parts.push('上场时你的心态已有些波动。');
+  if (fatigue >= 80) parts.push('开赛前你的体能已严重透支。');
+  else if (fatigue >= 65) parts.push('开赛前你已有些疲惫。');
+  else if (fatigueDelta >= 28) parts.push('这场比赛消耗了大量体力。');
 
-  // 2. 个人表现
-  if (rating >= 1.5) {
-    parts.push(
-      `全场统治级发挥，${kills} 杀 ${deaths} 死 ${assists} 助攻，爆头率 ${hsrPct}%`,
-    );
-  } else if (rating >= 1.2) {
-    parts.push(`出色发挥，${kills} 杀 ${deaths} 死，爆头率 ${hsrPct}%`);
-  } else if (rating >= 1.0) {
-    parts.push(`稳定输出，${kills} 杀 ${deaths} 死 ${assists} 助攻`);
-  } else if (rating >= 0.85) {
-    parts.push(`发挥平平，${kills} 杀 ${deaths} 死`);
-  } else {
-    parts.push(`状态低迷，仅 ${kills} 杀 ${deaths} 死，表现令人失望`);
-  }
-
-  // 3. 疲劳警报（如果影响后程）
-  if (fatigueDelta >= 28 && fatigue < 60) {
-    parts.push('高强度拉锯消耗了大量体力');
-  }
-
-  // 4. 结果叙述
-  if (won) {
-    if (rating >= 1.3) {
-      parts.push(
-        `队伍以 ${scoreStr} 取胜，你的 Rating ${rating.toFixed(2)} 是关键支柱`,
-      );
-    } else if (winProb < 0.40) {
-      parts.push(`逆境翻盘，以 ${scoreStr} 险胜，Rating ${rating.toFixed(2)}`);
-    } else {
-      parts.push(`队伍以 ${scoreStr} 取胜，Rating ${rating.toFixed(2)}`);
-    }
-  } else {
-    if (rating >= 1.1) {
-      parts.push(
-        `虽以 ${scoreStr} 落败，你个人 Rating ${rating.toFixed(2)} 是队内担当`,
-      );
-    } else if (winProb > 0.70) {
-      parts.push(
-        `爆冷告负，以 ${scoreStr} 遗憾出局，Rating ${rating.toFixed(2)}`,
-      );
-    } else {
-      parts.push(`最终以 ${scoreStr} 告负，Rating ${rating.toFixed(2)}`);
-    }
-  }
-
-  return parts.join('，') + '。';
+  return parts.join('');
 }

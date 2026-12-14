@@ -83,7 +83,7 @@ describe('club application events', () => {
   it('scales generated offer salary by club capital', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
 
-    const capitalOffer = generateTeamOffer('club-meteor-prime');
+    const capitalOffer = generateTeamOffer('club-gilded-kite');
     const underdogOffer = generateTeamOffer('club-local-wolves');
 
     expect(capitalOffer.monthlySalary).toBe(110);
@@ -93,11 +93,11 @@ describe('club application events', () => {
   it('includes club identity and season goal preview in generated offers', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
 
-    const offer = generateTeamOffer('club-meteor-prime');
+    const offer = generateTeamOffer('club-gilded-kite');
 
     expect(offer.clubArchetype).toBe('capital-project');
     expect(offer.heritage).toBeGreaterThanOrEqual(0);
-    expect(offer.capital).toBeGreaterThanOrEqual(80);
+    expect(offer).not.toHaveProperty('capital');
     expect(offer.seasonGoalPreview).toContain('Major');
     expect(offer.failureRisk).toContain('重建');
   });
@@ -267,6 +267,41 @@ describe('club application events', () => {
     expect(applied.pendingApplication?.result).toBe('reject');
   });
 
+  it.each([
+    ['reject', 42, '未通过', false, undefined],
+    ['tryout', 55, '试训', true, 'trial'],
+    ['tryout', 80, '轮换', true, 'rotation'],
+    ['pass', 90, '首发', true, 'starter'],
+  ] as const)('opens the scored %s reply at %i without a new check or failure penalty', (decision, score, message, success, status) => {
+    const base = player({});
+    const session = createSession({
+      ...base,
+      stats: { ...base.stats, mentality: 5, money: 40 },
+      tags: ['applying'],
+      stress: 30,
+      pendingApplication: {
+        clubId: 'club-school-team', clubName: '校队', path: 'youth-score',
+        appliedRound: 7, responseRound: 10, score, result: decision,
+      },
+    }, 1);
+    session.currentEvent = toPublicEvent(getEventById('chain-club-youth-score')!);
+
+    // A large bonus or penalty must never overturn the original club decision.
+    const { result, session: updated } = applyChoice(session, 'read-score', success ? -100 : 100);
+    expect(result).toMatchObject({
+      success, resultTier: success ? 'success' : 'failure',
+      roll: 0, dc: 0, naturalRoll: 0, stressChange: 0,
+      feelChange: 0, fatigueChange: 0, tiltChange: 0,
+    });
+    expect(result.narrative).toContain('校队');
+    expect(result.narrative).toContain(message);
+    expect(result.tagsRemoved).not.toContain('application-youth-score-ready');
+    expect(result.passiveEffects).not.toContain('stress-from-failure');
+    expect(updated.player.pendingOffer?.teamStatus).toBe(status);
+    expect(updated.player.pendingApplication).toBeNull();
+    expect(updated.history.at(-1)?.narrative).toBe(result.narrative);
+  });
+
   it('uses the 60 percent salary band for 50-74 scored youth tryouts', () => {
     const p = player({
       name: 'TryoutSalaryTester',
@@ -407,6 +442,9 @@ describe('club application events', () => {
 
     const updated = applyChoice(session, 'read-score', 20);
 
+    expect(updated.session.worldClubs?.chronicle?.rivalries).toContainEqual(expect.objectContaining({
+      kind: 'person', leftId: 'player', rightId: 'club-school-team', origin: expect.stringContaining('青训申请'),
+    }));
     expect(updated.session.player.pendingApplication).toBeNull();
     expect(updated.session.player.tags).toContain('club-rejected-notify');
     expect(updated.session.player.tags).not.toContain('applying');

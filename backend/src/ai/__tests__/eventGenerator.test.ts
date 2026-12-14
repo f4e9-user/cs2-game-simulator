@@ -137,7 +137,8 @@ describe('AI event generation parsing', () => {
       gaps: [],
     });
     expect(prompt).toContain('"stateDelta":{"stress":2}');
-    expect(prompt).toContain('"coreGrowth":{"mentality":1}');
+    expect(prompt).not.toContain('"coreGrowth":{"mentality":1}');
+    expect(prompt).toContain('不得发钱');
     expect(prompt).not.toContain('"statChanges":{"stressDelta"');
     expect(prompt).not.toContain('"stressDelta":2');
   });

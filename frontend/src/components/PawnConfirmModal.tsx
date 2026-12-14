@@ -1,20 +1,18 @@
 'use client';
 
+import { pawnValueForGear } from '../../../shared/shopRules';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useGameStore } from '@/store/gameStore';
 import { formatMoney } from '@/lib/format';
+import { MONEY_MAX } from '../../../shared/currency';
 import type { Player } from '@/lib/types';
 
 const PERIPHERAL_PRICES = [30, 60, 100, 150];
 
-const ITEM_LABELS: Record<string, string> = {
-  'ergo-chair': '人体工学椅',
-  'pro-peripherals': '高端外设',
-};
-
 interface Props {
   sessionId: string;
+  onBusy?: (busy: boolean) => void;
   player: Player;
   onClose: (updatedPlayer: Player) => void;
 }
@@ -44,7 +42,7 @@ function getPawnableItems(player: Player): PawnableItem[] {
       result.push({
         id: 'pro-peripherals',
         label: `高端外设（T${tier}）`,
-        pawnValue: Math.floor((PERIPHERAL_PRICES[tier - 1] ?? 0) * 0.5),
+        pawnValue: pawnValueForGear(tier, PERIPHERAL_PRICES),
       });
     }
   }
@@ -52,7 +50,7 @@ function getPawnableItems(player: Player): PawnableItem[] {
   return result;
 }
 
-export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
+export function PawnConfirmModal({ sessionId, player, onClose, onBusy }: Props) {
   const apiToken = useGameStore((s) => s.apiToken);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,9 +58,12 @@ export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
 
   const pawnable = getPawnableItems(player);
   const selectedItem = pawnable.find((i) => i.id === selected);
+  const room = Math.max(0, MONEY_MAX - player.stats.money);
+  const credit = Math.min(selectedItem?.pawnValue ?? 0, room);
 
   const handlePawn = async () => {
-    if (!selected) return;
+    if (!selected || busy || !credit) return;
+    onBusy?.(true);
     setBusy(true);
     setError(null);
     try {
@@ -72,12 +73,13 @@ export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      onBusy?.(false);
     }
   };
 
   if (pawnable.length === 0) {
     return (
-      <div className="modal-backdrop" onClick={() => onClose(player)}>
+      <div className="modal-backdrop" onClick={() => { if (!busy) onClose(player); }}>
         <div className="modal" style={{ maxWidth: 340 }}>
           <div style={{ fontSize: 11, color: 'var(--fg-2)', marginBottom: 8 }}>
             无可典当物品
@@ -85,7 +87,7 @@ export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
           <button
             type="button"
             className="ghost-button"
-            onClick={() => onClose(player)}
+            onClick={() => { if (!busy) onClose(player); }}
             style={{ width: '100%' }}
           >
             关闭
@@ -96,7 +98,7 @@ export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={() => onClose(player)}>
+    <div className="modal-backdrop" onClick={() => { if (!busy) onClose(player); }}>
       <div className="modal pawn-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{
           fontSize: 11,
@@ -136,7 +138,7 @@ export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
             >
               <span>{item.label}</span>
               <span style={{ color: 'var(--warn)', fontWeight: 600 }}>
-                {formatMoney(item.pawnValue)}
+                {formatMoney(Math.min(item.pawnValue, room))}
               </span>
             </button>
           ))}
@@ -150,7 +152,11 @@ export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
           borderRadius: 6,
           marginBottom: 16,
         }}>
-          ⚠ 永久失去，不可赎回
+          典当后无法赎回或重新购买。
+          {!room ? '现金已达上限，暂时无法典当。' : selectedItem && <>
+            预计到账 {formatMoney(credit)}。
+            {credit < selectedItem.pawnValue && <>受现金上限影响，超出的 {formatMoney(selectedItem.pawnValue - credit)} 将无法到账。</>}
+          </>}
         </div>
 
         {error && (
@@ -163,7 +169,7 @@ export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
           <button
             type="button"
             className="ghost-button"
-            onClick={() => onClose(player)}
+            onClick={() => { if (!busy) onClose(player); }}
             disabled={busy}
             style={{ flex: 1 }}
           >
@@ -176,7 +182,7 @@ export function PawnConfirmModal({ sessionId, player, onClose }: Props) {
               flex: 2,
               background: selected ? 'var(--danger)' : undefined,
             }}
-            disabled={!selected || busy}
+            disabled={!selected || busy || !credit}
             onClick={handlePawn}
           >
             {busy ? '处理中…' : '确认典当'}

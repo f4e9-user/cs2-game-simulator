@@ -1,5 +1,6 @@
+import { formatMoney } from '../../../../shared/currency.js';
 import type { Player } from '../../types.js';
-import { INSIGHT_RISK_THRESHOLDS } from '../constants.js';
+import { INSIGHT_RISK_THRESHOLDS, TILT_MAX } from '../constants.js';
 import type { RiskInsight } from './types.js';
 
 const SEVERITY_ORDER: Record<RiskInsight['severity'], number> = {
@@ -44,12 +45,24 @@ export function buildRiskInsights(player: Player): RiskInsight[] {
     });
   }
 
+  const tilt = player.volatile?.tilt ?? 0;
+  if (tilt > 0) {
+    risks.push({
+      id: 'tilt',
+      severity: tilt >= 2 ? 'warning' : 'info',
+      title: `心态波动 ${tilt}/${TILT_MAX}`,
+      reason: tilt >= 2 ? '心态波动影响临场发挥，手感也更容易下降。' : '即使压力已缓解，心态波动仍会影响临场发挥。',
+      suggestedMitigation: '休息一天成功可降低 1 点，度假断网成功可清零，但都会损失手感。',
+      relatedStats: ['tilt', 'feel'],
+    });
+  }
+
   if (money <= INSIGHT_RISK_THRESHOLDS.lowMoney) {
     risks.push({
       id: 'low-money',
       severity: money <= 0 ? 'danger' : 'warning',
       title: '资金紧张',
-      reason: `当前资金 ${Math.round(money)}，可能限制报名、恢复和装备选择。`,
+      reason: `当前资金 ${formatMoney(money)}，可能影响生活费、房租和装备支出。`,
       suggestedMitigation: '考虑赚钱行动、谨慎购物，必要时评估贷款代价。',
       relatedStats: ['money'],
     });

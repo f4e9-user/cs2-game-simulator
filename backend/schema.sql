@@ -1,6 +1,5 @@
 -- D1 schema for cs2 simulator MVP.
--- Session is stored as a JSON blob for simplicity; history is a separate table
--- so we can later query leaderboard / run stats without parsing JSON.
+-- Session data includes the full history. round_results indexes one result per week.
 
 CREATE TABLE IF NOT EXISTS sessions (
   id         TEXT PRIMARY KEY,
@@ -9,7 +8,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   round      INTEGER NOT NULL DEFAULT 0,
   status     TEXT NOT NULL DEFAULT 'active',
   ending     TEXT,
-  data       TEXT NOT NULL,                 -- serialized GameSession JSON
+  data       TEXT NOT NULL,                 -- JSON, legacy gzip, or session-parts-v2 player / world / archive pages
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

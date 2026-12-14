@@ -29,6 +29,37 @@ function makePlayer(stage: Stage, tier: ClubTier) {
 }
 
 describe('tournament eligibility', () => {
+  it('evaluates the first match after a future signup, preserving normal year boundaries', () => {
+    const player = { ...makePlayer('pro', 'top'), year: 12, week: 37 };
+    const late = buildYearTournaments(12).find((t) => t.id === 'y12-major-02')!;
+    const earlier = buildYearTournaments(11).find((t) => t.id === 'y11-major-02')!;
+    expect(resolveTournamentSignupWeek({ ...player, year: 11 }, earlier, 200)).toBe(48);
+    expect(resolveTournamentSignupWeek(player, late, 200)).toBeNull();
+    expect(tournamentOpportunityStatus(player, late, 200)).toBe('首战在退役后');
+  });
+
+  it.each(['semi-pro', 'youth'] as const)('lets a pro follow their %s club into B events after relegation', (tier) => {
+    const tournaments = buildYearTournaments(10);
+    const regular = tournaments.find((t) => t.id === 'y10-b-01')!;
+    const youthOnly = tournaments.find((t) => t.id === 'y10-b-02')!;
+    const player = { ...makePlayer('pro', tier), year: 9, week: 48 };
+    expect(resolveTournamentSignupWeek(player, regular, 0)).toBe(2);
+    expect(canSignUpForTournament(player, regular, 0, 2)).toBe(true);
+    expect(canSignUpForTournament({ ...player, fame: 0 }, regular, 0, 2)).toBe(false);
+    expect(canSignUpForTournament(player, youthOnly, 0, 3)).toBe(false);
+    expect(canSignUpForTournament({ ...player, team: null }, regular, 0, 2)).toBe(false);
+    expect(canSignUpForTournament(makePlayer('pro', 'pro'), regular, 0, 2)).toBe(false);
+    expect(canSignUpForTournament(makePlayer('pro', 'top'), regular, 0, 2)).toBe(false);
+  });
+
+  it('retains the seed requirement for a pro on a youth squad in B main draws', () => {
+    const main = buildYearTournaments(1).find((t) => t.id === 'y1-b-main-01')!;
+    const player = makePlayer('pro', 'youth');
+    expect(canSignUpForTournament(player, main, 0, 12)).toBe(false);
+    player.qualificationSlots = { 'b-seed': 1 };
+    expect(canSignUpForTournament(player, main, 0, 12)).toBe(true);
+  });
+
   it('audits qualification gates across the tournament ladder', () => {
     const tournaments = buildYearTournaments(1);
     const secondPlayer = makePlayer('second', 'semi-pro');

@@ -1,4 +1,6 @@
-import type { Buff, DerivedStats, Stage, StatKey, Stats, EventType, VolatileState } from './types';
+import { roundDate } from '../../../shared/calendar';
+import { formatMoney } from '../../../shared/currency';
+import type { Buff, DerivedStats, Player, Stage, StatKey, Stats, EventType, VolatileState } from './types';
 
 // ── 核心属性标签 ──────────────────────────────────────────────
 export const STAT_LABELS: Record<StatKey, string> = {
@@ -87,7 +89,7 @@ export function scoreBar(score: number, bars = 10): string {
 export const STAGE_LABELS: Record<Stage, string> = {
   rookie: '路人新人',
   youth: '青训',
-  second: '二线',
+  second: '半职业',
   pro: '职业',
   retired: '退役',
 };
@@ -113,7 +115,7 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   chains: '连锁事件',
   skins: '饰品',
   agent: '经纪人',
-  'tournament-context': '赛事上下文',
+  'tournament-context': '赛事动态',
 };
 
 // ── 被动效果标签 ──────────────────────────────────────────────
@@ -138,6 +140,10 @@ export const PASSIVE_EFFECT_LABELS: Record<string, string> = {
 };
 
 export const TAG_LABELS: Record<string, string> = {
+  'opening-mental-scar': '开局心态受挫',
+  'opening-physical-debt': '开局体能透支',
+  'opening-tactical-gap': '开局战术短板',
+  'opening-mechanical-gap': '开局操作生疏',
   aimer: '枪男倾向',
   solo: '单排倾向',
   gambler: '赌徒倾向',
@@ -244,7 +250,7 @@ export const TAG_LABELS: Record<string, string> = {
   'teammate-transfer-rumor-due': '队友转会传闻将至',
   'teammate-transfer-reveal-due': '队友转会摊牌将至',
   stressed: '压力偏高',
-  famous: '已有名气',
+  famous: '已有声望',
   'cash-strapped': '手头紧',
   frail: '体质脆弱',
   'major-broadcast': 'Major 余波',
@@ -255,6 +261,29 @@ export const TAG_LABELS: Record<string, string> = {
   'interview-pending': '面试中',
   'application-path-open-match': '公开赛申请路线',
   'application-path-talent': '天赋申请路线',
+  'travel-away': '客场参赛',
+  'travel-venue-local': '本地赛区',
+  'travel-venue-apac': '亚太赛区',
+  'travel-venue-europe': '欧洲赛区',
+  'travel-venue-north-america': '北美赛区',
+  'travel-venue-south-america': '南美赛区',
+  'travel-venue-mena': '中东及北非赛区',
+  'travel-venue-oceania': '大洋洲赛区',
+  'travel-venue-global': '国际赛区',
+  'travel-regional': '区域出行',
+  'travel-cross-region': '跨区出行',
+  'travel-city': '城市赛场',
+  'travel-city-hot': '跨区城市赛场',
+  'club-exception-ready': '符合破格招募条件',
+  'club-exception-strength': '个人实力突出',
+  'club-exception-roster': '阵容适配',
+  'club-exception-scouted': '受到球探关注',
+  'club-exception-roster-window': '补强窗口',
+  'club-exception-referenced': '获得推荐',
+  'club-origin-mismatch': '非优先招募地区',
+  'club-origin-match': '本地招募加成',
+  'club-origin-regional': '区域招募',
+  'club-origin-open': '不限地区',
   'club-rejected-notify': '战队拒绝通知',
   applying: '正在申请战队',
   scouted: '被星探关注',
@@ -268,6 +297,7 @@ export const TAG_LABELS: Record<string, string> = {
   'awper-training-cd': '狙击训练冷却',
   'igl-opportunity-cd': '指挥机会冷却',
   'role-transition-cd': '角色转型冷却',
+  'role-crystallize-cd': '位置评估冷却',
   'agent-event-cd': '经纪人事件冷却',
   'epic-bargain-cd': '高价交易冷却',
   'family-crisis-cd': '家人危机冷却',
@@ -367,11 +397,11 @@ export function describeStressChange(delta: number): string {
 export function describeFameChange(delta: number): string {
   const abs = Math.abs(delta);
   if (delta > 0) {
-    if (abs <= 2) return '名气略增';
-    if (abs <= 5) return '名气提升';
-    return '名气大涨';
+    if (abs <= 2) return '声望略增';
+    if (abs <= 5) return '声望提升';
+    return '声望大涨';
   }
-  return abs <= 2 ? '名气微降' : '名气受损';
+  return abs <= 2 ? '声望微降' : '声望受损';
 }
 
 const STAT_GROWTH_NAMES: Record<StatKey, string> = {
@@ -383,14 +413,12 @@ const STAT_GROWTH_NAMES: Record<StatKey, string> = {
   constitution: '身体状态',
 };
 
-export function formatMoney(points: number): string {
-  return `${Math.round(points)}K`;
-}
+export { formatMoney, localizeMoney } from '../../../shared/currency';
 
 export function describeStatChange(key: StatKey, delta: number): string {
   if (key === 'money') {
-    const k = Math.round(Math.abs(delta));
-    return delta > 0 ? `获得 ${k}K` : `花费 ${k}K`;
+    const amount = formatMoney(Math.abs(delta));
+    return delta > 0 ? `获得 ${amount}` : `花费 ${amount}`;
   }
   const name = STAT_GROWTH_NAMES[key];
   const dir = delta > 0 ? '提升' : '下降';
@@ -404,7 +432,7 @@ export function describeStatChange(key: StatKey, delta: number): string {
 // ── 赛事奖励描述（报名前展示，量纲不同）────────────────────────
 
 export function describeTournamentMoney(v: number): string {
-  return `奖金 ${v}K`;
+  return `奖金 ${formatMoney(v)}`;
 }
 
 export function describeTournamentExp(v: number): string {
@@ -468,3 +496,14 @@ export const HUD_STAT_LABELS: Record<StatKey, string> = {
   mentality: '心态',
   constitution: '体能',
 };
+
+export function departureStatus(player: Player): string {
+  const risk = player.pendingDeparture;
+  if (!risk) return '';
+  const lock = (risk.lockedUntilRound ?? 0) - player.round;
+  if (lock > 0) return `阵容保护至 ${roundDate(player.round + lock, true, player)}`;
+  const wait = (risk.baseWindowStartRound ?? 0) - player.round;
+  if (wait > 0) return `${roundDate(player.round + wait + 1, false, player)} 开始评估`;
+  if ((risk.pressure ?? 0) < (risk.pressureThreshold ?? 100)) return '未达到离队条件';
+  return player.pendingMatch ? '赛事结束后评估' : '离队风险高';
+}

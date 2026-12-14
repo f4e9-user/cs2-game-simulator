@@ -1,0 +1,1407 @@
+{
+  "weeks": 720,
+  "seasonBoundary": "每组级别均为赛季结算后下一季的开局。第16季只记录退役周生成的世界。",
+  "updatesAfterWeek": [
+    382,
+    679
+  ],
+  "status": "retired_on_top",
+  "events": 1492,
+  "calls": {
+    "career": 52,
+    "apply-club": 1,
+    "signup": 69,
+    "action": 1561,
+    "end-action-phase": 719,
+    "choice": 1492,
+    "team-response": 1,
+    "development": 21,
+    "team-practice": 1,
+    "investment": 4
+  },
+  "worldEvents": 43,
+  "decisions": {
+    "qwen": {
+      "core": 18,
+      "academy": 15,
+      "rebuild": 32
+    },
+    "local": {
+      "core": 38,
+      "rebuild": 52,
+      "academy": 25
+    }
+  },
+  "playerSeasons": [
+    {
+      "season": 1,
+      "matches": 10,
+      "wins": 3,
+      "rating": 0.642,
+      "careerTitles": 0,
+      "nextSeasonTierCounts": {
+        "youth": 11,
+        "pro": 12,
+        "semi-pro": 11,
+        "top": 11
+      },
+      "qwen": 4
+    },
+    {
+      "season": 2,
+      "matches": 10,
+      "wins": 5,
+      "rating": 0.741,
+      "careerTitles": 1,
+      "nextSeasonTierCounts": {
+        "youth": 15,
+        "top": 14,
+        "semi-pro": 9,
+        "pro": 7
+      },
+      "qwen": 4
+    },
+    {
+      "season": 3,
+      "matches": 11,
+      "wins": 7,
+      "rating": 0.845,
+      "careerTitles": 1,
+      "nextSeasonTierCounts": {
+        "youth": 17,
+        "top": 15,
+        "pro": 9,
+        "semi-pro": 4
+      },
+      "qwen": 4
+    },
+    {
+      "season": 4,
+      "matches": 10,
+      "wins": 5,
+      "rating": 0.944,
+      "careerTitles": 2,
+      "nextSeasonTierCounts": {
+        "youth": 15,
+        "top": 19,
+        "semi-pro": 5,
+        "pro": 6
+      },
+      "qwen": 3
+    },
+    {
+      "season": 5,
+      "matches": 11,
+      "wins": 7,
+      "rating": 0.983,
+      "careerTitles": 3,
+      "nextSeasonTierCounts": {
+        "youth": 14,
+        "top": 20,
+        "semi-pro": 4,
+        "pro": 7
+      },
+      "qwen": 3
+    },
+    {
+      "season": 6,
+      "matches": 11,
+      "wins": 5,
+      "rating": 0.99,
+      "careerTitles": 3,
+      "nextSeasonTierCounts": {
+        "youth": 13,
+        "top": 22,
+        "semi-pro": 3,
+        "pro": 7
+      },
+      "qwen": 0
+    },
+    {
+      "season": 7,
+      "matches": 14,
+      "wins": 10,
+      "rating": 1.104,
+      "careerTitles": 3,
+      "nextSeasonTierCounts": {
+        "youth": 11,
+        "pro": 8,
+        "top": 23,
+        "semi-pro": 3
+      },
+      "qwen": 2
+    },
+    {
+      "season": 8,
+      "matches": 16,
+      "wins": 13,
+      "rating": 1.133,
+      "careerTitles": 5,
+      "nextSeasonTierCounts": {
+        "youth": 9,
+        "semi-pro": 9,
+        "pro": 8,
+        "top": 19
+      },
+      "qwen": 4
+    },
+    {
+      "season": 9,
+      "matches": 14,
+      "wins": 11,
+      "rating": 1.151,
+      "careerTitles": 6,
+      "nextSeasonTierCounts": {
+        "youth": 9,
+        "semi-pro": 13,
+        "top": 15,
+        "pro": 8
+      },
+      "qwen": 6
+    },
+    {
+      "season": 10,
+      "matches": 10,
+      "wins": 7,
+      "rating": 1.155,
+      "careerTitles": 7,
+      "nextSeasonTierCounts": {
+        "youth": 9,
+        "semi-pro": 13,
+        "top": 11,
+        "pro": 12
+      },
+      "qwen": 7
+    },
+    {
+      "season": 11,
+      "matches": 14,
+      "wins": 8,
+      "rating": 1.117,
+      "careerTitles": 8,
+      "nextSeasonTierCounts": {
+        "youth": 9,
+        "semi-pro": 13,
+        "top": 10,
+        "pro": 13
+      },
+      "qwen": 3
+    },
+    {
+      "season": 12,
+      "matches": 12,
+      "wins": 7,
+      "rating": 1.098,
+      "careerTitles": 8,
+      "nextSeasonTierCounts": {
+        "youth": 9,
+        "semi-pro": 13,
+        "top": 10,
+        "pro": 13
+      },
+      "qwen": 7
+    },
+    {
+      "season": 13,
+      "matches": 13,
+      "wins": 10,
+      "rating": 1.162,
+      "careerTitles": 9,
+      "nextSeasonTierCounts": {
+        "youth": 9,
+        "semi-pro": 13,
+        "top": 10,
+        "pro": 13
+      },
+      "qwen": 5
+    },
+    {
+      "season": 14,
+      "matches": 11,
+      "wins": 8,
+      "rating": 1.173,
+      "careerTitles": 11,
+      "nextSeasonTierCounts": {
+        "youth": 9,
+        "semi-pro": 13,
+        "top": 10,
+        "pro": 13
+      },
+      "qwen": 5
+    },
+    {
+      "season": 15,
+      "matches": 14,
+      "wins": 11,
+      "rating": 1.171,
+      "careerTitles": 13,
+      "nextSeasonTierCounts": {
+        "youth": 9,
+        "semi-pro": 13,
+        "top": 10,
+        "pro": 13
+      },
+      "qwen": 8
+    }
+  ],
+  "playerMajors": [
+    {
+      "tournamentId": "y5-major-01",
+      "placement": 5,
+      "champion": "Titan Corp"
+    },
+    {
+      "tournamentId": "y5-major-02",
+      "placement": 9,
+      "champion": "Neon Dynasty"
+    },
+    {
+      "tournamentId": "y6-major-01",
+      "placement": 5,
+      "champion": "王冠线"
+    },
+    {
+      "tournamentId": "y6-major-02",
+      "placement": 3,
+      "champion": "极地浪潮"
+    },
+    {
+      "tournamentId": "y7-major-01",
+      "placement": 2,
+      "champion": "王冠线"
+    },
+    {
+      "tournamentId": "y7-major-02",
+      "placement": 2,
+      "champion": "海洋核心"
+    },
+    {
+      "tournamentId": "y8-major-01",
+      "placement": 9,
+      "champion": "王冠线"
+    },
+    {
+      "tournamentId": "y8-major-02",
+      "placement": 3,
+      "champion": "裂隙学院"
+    },
+    {
+      "tournamentId": "y9-major-01",
+      "placement": 3,
+      "champion": "Sovereign"
+    },
+    {
+      "tournamentId": "y9-major-02",
+      "placement": 9,
+      "champion": "草原青训"
+    },
+    {
+      "tournamentId": "y10-major-01",
+      "placement": 5,
+      "champion": "王冠线"
+    },
+    {
+      "tournamentId": "y10-major-02",
+      "placement": 3,
+      "champion": "南潮战队"
+    },
+    {
+      "tournamentId": "y11-major-01",
+      "placement": 9,
+      "champion": "海洋核心"
+    },
+    {
+      "tournamentId": "y11-major-02",
+      "placement": 5,
+      "champion": "王冠线"
+    },
+    {
+      "tournamentId": "y12-major-01",
+      "placement": 3,
+      "champion": "Phantom Esports"
+    },
+    {
+      "tournamentId": "y12-major-02",
+      "placement": 5,
+      "champion": "远洋之触"
+    },
+    {
+      "tournamentId": "y13-major-01",
+      "placement": 3,
+      "champion": "王冠线"
+    },
+    {
+      "tournamentId": "y13-major-02",
+      "placement": 9,
+      "champion": "Apex Gaming"
+    },
+    {
+      "tournamentId": "y14-major-01",
+      "placement": 9,
+      "champion": "沙漠小队"
+    },
+    {
+      "tournamentId": "y14-major-02",
+      "placement": 9,
+      "champion": "山岗守卫"
+    },
+    {
+      "tournamentId": "y15-major-01",
+      "placement": 9,
+      "champion": "海洋核心"
+    }
+  ],
+  "duplicates": [
+    {
+      "tournamentId": "y3-a-06",
+      "conflictingWinner": false
+    },
+    {
+      "tournamentId": "y3-a-07",
+      "conflictingWinner": false
+    },
+    {
+      "tournamentId": "y4-s-main-01",
+      "conflictingWinner": true
+    },
+    {
+      "tournamentId": "y8-major-01",
+      "conflictingWinner": true
+    }
+  ],
+  "clubs": [
+    {
+      "club": "club-school-team",
+      "name": "校队",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth"
+      ]
+    },
+    {
+      "club": "club-boreal-unit",
+      "name": "北境小队",
+      "tiersAfterSeason": [
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-cis-echo",
+      "name": "回声战队",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-summit-force",
+      "name": "峰力战队",
+      "tiersAfterSeason": [
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth"
+      ]
+    },
+    {
+      "club": "club-crown-line",
+      "name": "王冠线",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-china-lights",
+      "name": "华光电竞",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-mountain-guard",
+      "name": "山岗守卫",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "top",
+        "pro",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-oceanic-core",
+      "name": "海洋核心",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "top"
+      ]
+    },
+    {
+      "club": "club-iron-wolves",
+      "name": "铁狼",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "top",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-steppe-brothers",
+      "name": "草原兄弟",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-south-surge",
+      "name": "南潮战队",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-desert-squad",
+      "name": "沙漠小队",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-rising-force",
+      "name": "崛起之力",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-cyber-academy",
+      "name": "赛博学院",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-rift-academy",
+      "name": "裂隙学院",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "top",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-aurora-academy",
+      "name": "极光学院",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-regional-youth",
+      "name": "区域青训",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth"
+      ]
+    },
+    {
+      "club": "club-mongol-academy",
+      "name": "草原青训",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-morning-fox",
+      "name": "晨狐竞技",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-local-wolves",
+      "name": "本地狼队",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-apex-gaming",
+      "name": "Apex Gaming",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-mars-esports",
+      "name": "火星电竞",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-sandstorm",
+      "name": "沙暴电竞",
+      "tiersAfterSeason": [
+        "pro",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth"
+      ]
+    },
+    {
+      "club": "club-cis-tide",
+      "name": "东欧潮汐",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-northlight",
+      "name": "北灯战队",
+      "tiersAfterSeason": [
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-eastwave",
+      "name": "东波电竞",
+      "tiersAfterSeason": [
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-brazillian-dawn",
+      "name": "巴西黎明",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-dragon-corp",
+      "name": "龙腾电竞",
+      "tiersAfterSeason": [
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "semi-pro",
+        "pro",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-ocean-elite",
+      "name": "海洋精英",
+      "tiersAfterSeason": [
+        "pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "youth"
+      ]
+    },
+    {
+      "club": "club-river-dragon",
+      "name": "江龙战队",
+      "tiersAfterSeason": [
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "youth",
+        "youth",
+        "semi-pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-sea-academy",
+      "name": "海峡青训",
+      "tiersAfterSeason": [
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-phantom-esports",
+      "name": "Phantom Esports",
+      "tiersAfterSeason": [
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-mongol-pride",
+      "name": "草原荣耀",
+      "tiersAfterSeason": [
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-pacific-storm",
+      "name": "太平洋风暴",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro",
+        "youth",
+        "youth"
+      ]
+    },
+    {
+      "club": "club-sea-reach",
+      "name": "远洋之触",
+      "tiersAfterSeason": [
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top"
+      ]
+    },
+    {
+      "club": "club-neon-dynasty",
+      "name": "Neon Dynasty",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-arctic-surge",
+      "name": "极地浪潮",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-nova-titan",
+      "name": "新星泰坦",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "youth"
+      ]
+    },
+    {
+      "club": "club-steppe-titan",
+      "name": "草原泰坦",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-sovereign",
+      "name": "Sovereign",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-meteor-prime",
+      "name": "流星主队",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "youth"
+      ]
+    },
+    {
+      "club": "club-zenith-legacy",
+      "name": "天顶传承",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "semi-pro"
+      ]
+    },
+    {
+      "club": "club-titan-corp",
+      "name": "Titan Corp",
+      "tiersAfterSeason": [
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "semi-pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-starforge",
+      "name": "星锻战队",
+      "tiersAfterSeason": [
+        "pro",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "top",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro",
+        "pro"
+      ]
+    },
+    {
+      "club": "club-oasis-guard",
+      "name": "绿洲守卫",
+      "tiersAfterSeason": [
+        "pro",
+        "pro",
+        "pro",
+        "semi-pro",
+        "semi-pro",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth",
+        "youth"
+      ]
+    }
+  ],
+  "prospects": [
+    [
+      {
+        "season": 9,
+        "name": "Vela24",
+        "age": 17,
+        "club": "club-mars-esports",
+        "role": "IGL",
+        "status": "prospect"
+      },
+      {
+        "season": 12,
+        "name": "Vela24",
+        "age": 20,
+        "club": "club-mars-esports",
+        "role": "IGL",
+        "status": "starter"
+      },
+      {
+        "tournamentId": "y12-s-main-09",
+        "resultYear": 13,
+        "winnerMvp": "Vela24",
+        "rawAwardName": "transfer-prospect-9-1p57yx1",
+        "club": "club-mars-esports",
+        "event": "StarLadder StarSeries S23"
+      },
+      {
+        "tournamentId": "y15-s-main-08",
+        "resultYear": 15,
+        "winnerMvp": "Vela24",
+        "rawAwardName": "Vela24",
+        "club": "club-mars-esports",
+        "event": "CS Asia Championships 2040"
+      }
+    ],
+    [
+      {
+        "season": 12,
+        "name": "Jet94",
+        "age": 17,
+        "club": "club-pacific-storm",
+        "role": "AWPer",
+        "status": "prospect"
+      },
+      {
+        "season": 14,
+        "name": "Jet94",
+        "age": 19,
+        "club": "club-pacific-storm",
+        "role": "AWPer",
+        "status": "starter"
+      },
+      {
+        "season": 16,
+        "name": "Jet94",
+        "age": 21,
+        "club": "club-sea-academy",
+        "role": "AWPer",
+        "status": "starter"
+      }
+    ],
+    [
+      {
+        "season": 13,
+        "name": "Lumen72",
+        "age": 18,
+        "club": "club-mountain-guard",
+        "role": "Support",
+        "status": "prospect"
+      },
+      {
+        "season": 14,
+        "name": "Lumen72",
+        "age": 19,
+        "club": "club-mountain-guard",
+        "role": "Support",
+        "status": "starter"
+      },
+      {
+        "tournamentId": "y15-s-main-04",
+        "resultYear": 15,
+        "winnerMvp": "Lumen72",
+        "rawAwardName": "Lumen72",
+        "club": "club-mountain-guard",
+        "event": "BLAST Open Shenzhen Season 29"
+      }
+    ]
+  ]
+}

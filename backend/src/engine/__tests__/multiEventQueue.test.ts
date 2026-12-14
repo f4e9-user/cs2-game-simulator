@@ -39,6 +39,54 @@ function player(): Player {
 }
 
 describe('multi event queue', () => {
+  it('settles the week when the first decision raises stress enough to cancel the follow-up', () => {
+    const session = createSession({
+      ...player(),
+      stage: 'pro',
+      stress: 74,
+      tags: ['abandoned-family'],
+      pendingApplication: null,
+      actionPoints: 0,
+      forceNextEvent: 'media-abandoned-family',
+    }, 7);
+    const start = endActionPhase(session).session;
+    expect(start.roundPlan?.targetCount).toBe(2);
+    const { session: next, result } = applyChoice(start, 'stay-silent');
+    expect(next.player.stress).toBeGreaterThanOrEqual(80);
+    expect(next.phase).toBe('action');
+    expect(next.player.week).toBe(13);
+    expect(next.player.round).toBe(13);
+    expect(next.player.actionPoints).toBe(100);
+    expect(next.player.lastRoundEventCount).toBe(1);
+    expect(result.round).toBe(13);
+    expect(next.history).toHaveLength(1);
+  });
+
+  it('settles a youth reply exactly once even when loaded from a two-event week', () => {
+    const session = createSession({
+      ...player(),
+      round: 3,
+      week: 4,
+      actionPoints: 10,
+      tags: ['applying'],
+      pendingApplication: {
+        clubId: 'club-local-wolves', clubName: '本地狼队', appliedRound: 1, responseRound: 3,
+        path: 'youth-score', score: 38, result: 'reject',
+      },
+    }, 8);
+    const start = endActionPhase(session).session;
+    expect(start.currentEvent?.id).toBe('chain-club-youth-score');
+    start.roundPlan!.targetCount = 2;
+    const { session: next } = applyChoice(start, 'read-score');
+    expect(next.phase).toBe('action');
+    expect(next.player.pendingApplication).toBeNull();
+    expect(next.player.round).toBe(4);
+    expect(next.player.week).toBe(5);
+    expect(next.player.actionPoints).toBe(100);
+    expect(next.player.stats.money).toBeLessThan(start.player.stats.money);
+    expect(next.history).toHaveLength(1);
+  });
+
   it('drops suppressed minor events instead of turning them into weekly news', () => {
     const registry = getEventRegistry();
     const minorEvent: EventDef = {
@@ -125,14 +173,17 @@ describe('multi event queue', () => {
       pendingApplication: null,
     }, 5);
     session.phase = 'action';
-    session.player.round = 21;
-    session.player.week = 21;
-    session = tickWorldClubRuntimes(session, 21, 'round');
+    session.player.round = 17;
+    session.player.week = 18;
+    session.player.day = 6;
+    session = tickWorldClubRuntimes(session, 17, 'round');
+    expect(session.worldClubs?.tournamentSnapshots?.some(t => t.tournamentId === 'y1-major-01') ?? false).toBe(false);
 
     const eventPhase = endActionPhase(session);
     const tournamentNews = eventPhase.session.weeklyNews?.find((item) => item.source?.tournamentId === 'y1-major-01');
 
-    expect(tournamentNews?.eventId).toBe('world-tournament-result:y1-major-01:1:21');
+    expect(tournamentNews?.eventId).toBe('world-tournament-result:y1-major-01:1:18');
+    expect(tournamentNews?.title).toContain('2026年5月6日');
     expect(tournamentNews?.source?.clubId).toBeTruthy();
   });
 
@@ -167,7 +218,8 @@ describe('multi event queue', () => {
 
     expect(safety).toBeGreaterThan(0);
     expect(cursor.phase).toBe('action');
-    expect(cursor.player.round).toBeGreaterThan(12);
+    expect(cursor.player.round).toBe(13);
+    expect(cursor.player.week).toBe(13);
     expect((cursor as any).weeklyNews?.length).toBeGreaterThan(0);
     expect((cursor as any).weeklyNews?.some((item: { eventId: string }) => item.eventId.startsWith('world-tournament-'))).toBe(true);
   });
@@ -245,6 +297,9 @@ describe('multi event queue', () => {
       const second = applyChoice(first.session, 'continue', 99);
       expect(second.session.phase).toBe('action');
       expect(second.session.player.round).toBe(13);
+      expect(second.session.history.map((step) => step.playedRound)).toEqual([13, 13]);
+      const effects = second.session.history.flatMap((step) => step.passiveEffects);
+      expect(effects.filter((effect) => effect === 'stress-decay-mentality')).toHaveLength(1);
     } finally {
       registry.unregister('team', (event) => event.id === firstEvent.id || event.id === secondEvent.id);
     }

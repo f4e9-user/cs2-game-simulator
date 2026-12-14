@@ -1,0 +1,47 @@
+.root {
+  color: var(--text); font-size: 13px; line-height: 1.6; display: grid;
+  grid-template-columns: minmax(0, 1fr); gap: 10px;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.root h2, .root h3, .root p { margin: 0; }
+.root h2 { font-size: 21px; }
+.root h3 { font-size: 14px; }
+.root header span, .root h3 span { color: var(--fg-2); font-weight: 400; font-size: 12px; }
+.root p { color: var(--fg-2); }
+.row, .group { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row { justify-content: space-between; }
+.root button { font-size: 13px; min-height: 36px; }
+.tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.tabs button {
+  background: var(--surface); color: var(--fg-2); border: 1px solid var(--border); font-weight: 600;
+  border-radius: 7px; padding: 6px 2px; cursor: pointer;
+}
+.tabs button[aria-pressed=true] { background: var(--brand); border-color: var(--brand); color: #10141c; }
+.tabs button:hover { border-color: var(--brand); }
+.item { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); padding: 5px 0 12px; }
+.item > div { flex: 1; min-width: 0; }
+.item > button { flex-shrink: 0; }
+.item h3 span { display: inline-block; padding-left: .35em; }
+.item p { margin-top: 3px; }
+.item button:enabled { color: var(--ability); }
+.item button:disabled { opacity: 0.66; }
+.note, .warning { font-size: 12px; color: var(--warn); }
+.block, .details { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.block { display: grid; gap: 8px; }
+.details summary { font-weight: 650; cursor: pointer; }
+.details[open] summary { margin-bottom: 10px; }
+.details > .item:last-child { border-bottom: 0; padding-bottom: 0; }
+.lease { border-left: 3px solid var(--ability); }
+.lease dl { margin: 0; display: grid; grid-template-columns: 1fr auto; column-gap: 8px; padding-top: 6px; }
+.lease dt { color: var(--fg-2); }
+.lease dd { margin: 0; text-align: right; }
+.lease strong { color: var(--success); }
+.status { position: sticky; bottom: 4px; z-index: 2; padding: 10px; border: 1px solid var(--border); background: var(--surface-2); border-radius: 8px; }
+@media (max-width: 460px) {
+  .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .item { gap: 8px; }
+  .item button { padding: 6px 8px; }
+}
+@media (pointer: coarse) {
+  .root button { min-height: 42px; }
+}

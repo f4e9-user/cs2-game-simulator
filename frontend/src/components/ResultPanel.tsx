@@ -1,6 +1,10 @@
+import { formatMoney, localizeMoney } from '@/lib/format';
 import { useEffect } from 'react';
+import { formatTeamEffect } from '@/lib/clubApplication';
 import { TypewriterText } from '@/components/TypewriterText';
-import type { ActionResult, MatchStats, RoundResult, StatKey } from '@/lib/types';
+import type { ActionResult, MatchStats, RoundResult, StatKey, TeamActionResult } from '@/lib/types';
+import type { RoundCall } from '../../../shared/roundCalls';
+import roundStyles from './KeyRoundPanel.module.css';
 import {
   PASSIVE_EFFECT_LABELS,
   STAGE_LABELS,
@@ -38,12 +42,13 @@ const POSITIVE_PASSIVE_EFFECT_IDS = new Set([
 ]);
 
 export function passiveEffectTone(raw: string): PassiveEffectTone {
+  if (/^(?:第 \d+ |\d{4} 年)赛季结算/.test(raw)) return /部分完成|未达成/.test(raw) ? 'negative' : 'positive';
   if (NEGATIVE_PASSIVE_EFFECT_IDS.has(raw)) return 'negative';
   if (POSITIVE_PASSIVE_EFFECT_IDS.has(raw)) return 'positive';
 
   const text = PASSIVE_EFFECT_LABELS[raw] ?? raw;
   if (
-    /违约|强制休养|伤病|崩溃|见底|失败|惩罚|危机|禁赛|下调|支出|还款|维护|压力\s*(?:\+|上升)|疲劳\s*(?:\+|上升)|心态\s*-|手感\s*-|名气\s*-|信用值\s*-|-\d+K|放大了/.test(
+    /违约|强制休养|伤病|崩溃|见底|失败|惩罚|危机|禁赛|下调|支出|还款|维护|压力\s*(?:\+|上升)|疲劳\s*(?:\+|上升)|心态\s*-|手感\s*-|名气\s*-|信用值\s*-|信任\s*-|默契\s*-|-\d+K|放大了/.test(
       text,
     )
   ) {
@@ -83,10 +88,62 @@ interface Props {
   isNarrating?: boolean;
   settlementLoading?: boolean;
   actionResults?: SettlementActionResult[];
+  teamResults?: TeamActionResult[];
   shopResults?: SettlementShopResult[];
   shopNarratives?: Record<string, string>;
   onEnterNextRound?: () => void;
   hideNextRound?: boolean;
+}
+
+export function ResultMeta({ result }: { result: RoundResult }) {
+  const { success, resultTier: tier, matchStats } = result;
+  const isReply = result.eventId === 'chain-club-youth-score';
+  const label = isReply ? (success ? '收到邀请' : '未通过')
+    : matchStats ? (success ? '胜' : '败')
+    : tier === 'critical_success' ? '大成功'
+    : tier === 'critical_failure' ? '大失败'
+    : success ? '成功' : '失败';
+  return (
+    <div className="result-meta">
+      <span className={`result-badge ${tier ?? (success ? 'success' : 'failure')}`}>{label}</span>
+      {matchStats ? (
+        <span className="result-roll">Rating {matchStats.rating.toFixed(2)} · 难度 {result.dc}</span>
+      ) : !isReply && result.naturalRoll !== 0 && (
+        <span className="result-roll">
+          骰点 <strong>{result.naturalRoll ?? '?'}</strong> · 总分 {result.roll} / 难度 {result.dc}
+          {tier === 'critical_failure' && ' · 掷出 1，直接失败'}
+          {tier === 'critical_success' && ' · 掷出 20，直接成功'}
+        </span>
+      )}
+      <span style={{ fontSize: 12, color: 'var(--fg-2)' }}>{result.choiceLabel}</span>
+    </div>
+  );
+}
+
+function RoundDelta({ call }: { call: RoundCall }) {
+  const after = `${call.teamScore + Number(call.roundWon)}:${call.enemyScore + Number(!call.roundWon)}`;
+  return <div className={roundStyles.delta}>
+    <span>第 {call.round} 回合 · {call.choice}</span>
+    <b data-won={call.roundWon}>{call.teamScore}:{call.enemyScore} → {after}</b>
+    <span>{!call.manual && !call.byTeammate ? `由${call.coachName}指挥` : call.followed
+      ? `采纳${call.coachName}的建议` : `${call.coachName}建议${call.recommendation}`}</span>
+  </div>;
+}
+
+export function MatchReview({ result }: { result: RoundResult }) {
+  if (result.roundCall) return <RoundDelta call={result.roundCall}/>;
+  if (!result.seriesMaps?.length) return null;
+  return <div className="series-map-list" aria-label="逐图复盘">
+    {result.seriesMaps.map(map => (
+      <div key={map.mapNumber}>
+        <div className="series-map-row">
+          <span className="series-map-name">第 {map.mapNumber} 图 · {map.mapName}</span>
+          <span className="series-map-score">{map.teamScore}:{map.enemyScore}</span>
+        </div>
+        {map.roundCall && <RoundDelta call={map.roundCall}/>}
+      </div>
+    ))}
+  </div>;
 }
 
 export function ResultPanel({
@@ -95,6 +152,7 @@ export function ResultPanel({
   isNarrating,
   settlementLoading,
   actionResults = [],
+  teamResults = [],
   shopResults = [],
   shopNarratives = {},
   onEnterNextRound,
@@ -102,7 +160,7 @@ export function ResultPanel({
 }: Props) {
   const deltas = Object.entries(result.statChanges) as [StatKey, number][];
   const stageChanged = result.stageBefore !== result.stageAfter;
-  const passives = Array.from(new Set(result.passiveEffects ?? []));
+  const passives = Array.from(new Set((result.passiveEffects ?? []).map(localizeMoney)));
   const qualificationChanges = result.qualificationChanges ?? [];
   const buffsAdded = result.buffsAdded ?? [];
   const tagsAdded = result.tagsAdded ?? [];
@@ -115,12 +173,11 @@ export function ResultPanel({
   const ok = result.success;
   const tier = result.resultTier;
   const isCrit = tier === 'critical_success' || tier === 'critical_failure';
-  const isMatch = Boolean(result.matchStats);
   const isSeriesMap = result.sequenceType === 'tournament-series' && result.seriesStepKind === 'map' && Boolean(result.matchStats);
   const isSeriesBreak = result.sequenceType === 'tournament-series' && result.seriesStepKind === 'break';
   const isSeriesFinal = result.sequenceType === 'tournament-series' && result.seriesStepKind === 'final';
-  const pendingShopNarratives = shopResults.some((shop) => !(shop.itemId in shopNarratives));
-  const loadingActive = Boolean(settlementLoading || isNarrating || pendingShopNarratives);
+  // Missing AI copy is normal in template mode. Only actual requests can block settlement.
+  const loadingActive = Boolean(settlementLoading);
 
   useEffect(() => {
     if (loadingActive || !onEnterNextRound || hideNextRound) return;
@@ -150,7 +207,7 @@ export function ResultPanel({
       {loadingActive && (
         <div className="settlement-loading-overlay" aria-live="polite" aria-busy="true">
           <div className="settlement-loading-spinner" />
-          <div className="settlement-loading-text">正在书写本回合叙事…</div>
+          <div className="settlement-loading-text">正在记录这次经历…</div>
           <div className="settlement-loading-subtext">根据你的选择和特质生成专属叙事中</div>
           {shopResults.length > 0 && (
             <div className="settlement-loading-subtext">正在润色商店购买叙事…</div>
@@ -158,37 +215,7 @@ export function ResultPanel({
         </div>
       )}
 
-      <div className="result-meta">
-        <span className={`result-badge ${tier ?? (ok ? 'success' : 'failure')}`}>
-          {tier === 'critical_success'
-            ? '大成功'
-            : tier === 'critical_failure'
-            ? '大失败'
-            : ok
-            ? '胜'
-            : '败'}
-        </span>
-        {isMatch ? (
-          <span className="result-roll" style={{ color: 'var(--fg-2)' }}>
-            Rating {result.matchStats!.rating.toFixed(2)} · 难度 {result.dc}
-          </span>
-        ) : (
-          <span className="result-roll">
-            d20 <strong>{result.naturalRoll ?? '?'}</strong> → {result.roll} vs DC {result.dc}
-          </span>
-        )}
-        <span
-          style={{
-            fontSize: 10,
-            color: 'var(--fg-2)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {result.choiceLabel}
-        </span>
-      </div>
+      <ResultMeta result={result} />
 
       {result.seriesScore ? (
         <SeriesScoreCard
@@ -213,13 +240,14 @@ export function ResultPanel({
         />
       )}
 
+      <MatchReview result={result} />
       <div className="result-narrative">
         {isNarrating && !streamingNarrative ? (
-          <div className="narrative-skeleton" />
+          <span>{localizeMoney(result.narrative)}</span>
         ) : streamingNarrative != null ? (
           streamingNarrative
         ) : (
-          <TypewriterText text={result.narrative} />
+          <TypewriterText text={localizeMoney(result.narrative)} />
         )}
       </div>
 
@@ -290,15 +318,13 @@ export function ResultPanel({
         </div>
       )}
 
-      {(actionResults.length > 0 || shopResults.length > 0) && (
-        <div className="settlement-section">
-          <div className="settlement-section-title">
-            {actionResults.length > 0 ? '本回合行动' : '商店购买'}
-          </div>
+      {(actionResults.length > 0 || teamResults.length > 0 || shopResults.length > 0) && (
+        <details className="settlement-section">
+          <summary>本周行动与购买 · {actionResults.length + teamResults.length + shopResults.length} 项</summary>
 
           {actionResults.length > 0 && (
             <>
-              {shopResults.length > 0 && (
+              {(shopResults.length > 0 || teamResults.length > 0) && (
                 <div className="settlement-subsection-title">日常行动</div>
               )}
               <div className="settlement-section-list">
@@ -309,14 +335,21 @@ export function ResultPanel({
                         {entry.result.actionLabel}
                       </span>
                       <span className="settlement-row-meta">
-                        {entry.result.success ? '成功' : '失败'} · {entry.result.roll} vs {entry.result.dc}
+                        {entry.result.naturalRoll === 1 ? '骰点 1 · 直接失败'
+                          : entry.result.naturalRoll === 20 ? '骰点 20 · 直接成功'
+                          : `${entry.result.success ? '成功' : '失败'} · 总分 ${entry.result.roll} / 难度 ${entry.result.dc}`}
                       </span>
                     </div>
-                    <div className="settlement-row-narrative">{entry.result.narrative}</div>
+                    <div className="settlement-row-narrative">{localizeMoney(entry.result.narrative)}</div>
                     <div className="chips-row">
                       {entry.result.feelChange !== 0 && (
                         <span className={`chip ${entry.result.feelChange > 0 ? 'chip-up' : 'chip-down'}`}>
                           {describeFeelChange(entry.result.feelChange)}
+                        </span>
+                      )}
+                      {!!entry.result.tiltChange && (
+                        <span className={`chip ${entry.result.tiltChange > 0 ? 'chip-down' : 'chip-up'}`}>
+                          {describeTiltChange(entry.result.tiltChange)}
                         </span>
                       )}
                       {entry.result.fatigueChange !== 0 && (
@@ -331,7 +364,7 @@ export function ResultPanel({
                       )}
                       {entry.moneyChange !== 0 && (
                         <span className={`chip ${entry.moneyChange > 0 ? 'chip-up' : 'chip-down'}`}>
-                          金钱 {entry.moneyChange > 0 ? '+' : ''}{entry.moneyChange}K
+                          金钱 {entry.moneyChange > 0 ? '+' : ''}{formatMoney(entry.moneyChange)}
                         </span>
                       )}
                     </div>
@@ -341,9 +374,26 @@ export function ResultPanel({
             </>
           )}
 
+          {teamResults.length > 0 && (
+            <>
+              <div className="settlement-subsection-title">团队管理</div>
+              {teamResults.map((entry, index) => (
+                <div className="settlement-action-row" key={`${entry.actionId}-${index}`}>
+                  <span className={`badge ${entry.success ? 'success' : 'danger'}`}>
+                    {entry.label} · {entry.success ? '成功' : '失败'}
+                  </span>
+                  <div className="settlement-row-narrative">{entry.narrative}</div>
+                  <div className="chips-row">
+                    {entry.effects.map((effect) => <span key={effect} className="chip chip-neu">{formatTeamEffect(effect)}</span>)}
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+
           {shopResults.length > 0 && (
             <>
-              {actionResults.length > 0 && (
+              {(actionResults.length > 0 || teamResults.length > 0) && (
                 <div className="settlement-subsection-title">商店行动</div>
               )}
               <div className="settlement-section-list">
@@ -378,13 +428,13 @@ export function ResultPanel({
               </div>
             </>
           )}
-        </div>
+        </details>
       )}
 
       {!loadingActive && onEnterNextRound && !hideNextRound && (
         <div className="settlement-footer">
           <button type="button" className="primary-button" onClick={onEnterNextRound}>
-            进入下一回合 →
+            继续生涯 →
           </button>
         </div>
       )}

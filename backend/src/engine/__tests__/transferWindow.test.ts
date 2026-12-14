@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { applyChoice, createSession, endActionPhase, initPlayer } from '../gameEngine.js';
-import { pickEvent } from '../events.js';
-import { runTransferWindow } from '../transferWindow.js';
+import { applyChoice, createSession, endActionPhase, initPlayer, respondTeamOffer } from '../gameEngine.js';
+import { pickEvent, toPublicEvent } from '../events.js';
+import { getEventById } from '../../data/events/index.js';
+import { SessionRepo } from '../../storage/d1.js';
+import { buildWorldTransferNews } from '../worldNews.js';
+import { runTransferWindow, scoreTransferDemand } from '../transferWindow.js';
+import { getClub } from '../../data/clubs.js';
 import type { ClubRuntimeState, GameSession, WorldPlayer } from '../../types.js';
 
 function worldPlayer(
@@ -63,7 +67,7 @@ function session(): GameSession {
     backgroundId: '',
   });
   const sellerId = 'club-starforge';
-  const buyerId = 'club-meteor-prime';
+  const buyerId = 'club-gilded-kite';
   const star = worldPlayer(sellerId, `${sellerId}:star-awper`);
   const sellerRoster = [
     star,
@@ -130,11 +134,11 @@ describe('transfer window', () => {
     expect(record).toMatchObject({
       type: 'star-signing',
       fromClubId: 'club-starforge',
-      toClubId: 'club-meteor-prime',
+      toClubId: 'club-gilded-kite',
       playerId: 'club-starforge:star-awper',
     });
 
-    const buyer = result.worldClubs?.runtimeByClubId['club-meteor-prime'];
+    const buyer = result.worldClubs?.runtimeByClubId['club-gilded-kite'];
     const seller = result.worldClubs?.runtimeByClubId['club-starforge'];
     expect(buyer?.fullRoster.some((p) => p.id === record?.playerId && p.clubId === buyer.clubId)).toBe(true);
     expect(seller?.fullRoster.some((p) => p.id === record?.playerId)).toBe(false);
@@ -148,7 +152,7 @@ describe('transfer window', () => {
 
   it('records a benching when a full buyer roster signs a new starter', () => {
     const s = session();
-    const buyerId = 'club-meteor-prime';
+    const buyerId = 'club-gilded-kite';
     const benchedId = `${buyerId}:fifth`;
     s.worldClubs = {
       ...s.worldClubs!,
@@ -211,7 +215,7 @@ describe('transfer window', () => {
     };
     s.worldClubs = {
       ...s.worldClubs!,
-      activeClubIds: ['club-meteor-prime', playerTeamId],
+      activeClubIds: ['club-gilded-kite', playerTeamId],
     };
 
     const result = runTransferWindow(s, 2);
@@ -229,21 +233,21 @@ describe('transfer window', () => {
       slotId: transferTargetId,
       rumorShown: false,
       revealed: false,
-      destTeamName: '流星主队',
+      destTeamName: 'Gilded Kite',
     });
     expect(result.player.pendingDeparture?.departureRound).toBeLessThanOrEqual(result.player.round + 7);
   });
 
   it('does not directly add a signing to the player team during the background window', () => {
     const s = session();
-    const playerTeamId = 'club-meteor-prime';
+    const playerTeamId = 'club-gilded-kite';
     s.player = {
       ...s.player,
       team: {
         clubId: playerTeamId,
-        name: '流星主队',
-        tag: 'MTP',
-        region: '北美',
+        name: 'Gilded Kite',
+        tag: 'GKT',
+        region: '欧洲',
         tier: 'top',
         monthlySalary: 100,
         joinedRound: 1,
@@ -362,21 +366,25 @@ describe('transfer window', () => {
 
   it('finalizes a pending incoming signing through the competition event', () => {
     const s = session();
-    const playerTeamId = 'club-meteor-prime';
+    const playerTeamId = 'club-gilded-kite';
     s.player = {
       ...s.player,
       stage: 'pro',
       team: {
         clubId: playerTeamId,
-        name: '流星主队',
-        tag: 'MTP',
-        region: '北美',
+        name: 'Gilded Kite',
+        tag: 'GKT',
+        region: '欧洲',
         tier: 'top',
         monthlySalary: 120,
         joinedRound: 1,
       },
     };
 
+    const oldStarter = worldPlayer(playerTeamId, 'outgoing-awper', {
+      reputation: 45, stats: { agility: 8, constitution: 8, intelligence: 8, mentality: 8, experience: 8 },
+    });
+    s.worldClubs!.runtimeByClubId[playerTeamId]!.fullRoster.splice(1, 0, oldStarter);
     const windowResult = runTransferWindow(s, 2);
     const pendingRumor = windowResult.transferRumors?.find((rumor) =>
       rumor.toClubId === playerTeamId &&
@@ -407,6 +415,9 @@ describe('transfer window', () => {
     const playerRuntime = resolved.session.worldClubs?.runtimeByClubId[playerTeamId];
     const sellerRuntime = resolved.session.worldClubs?.runtimeByClubId[pendingRumor.fromClubId];
 
+    expect(playerRuntime?.playerIds).not.toContain(oldStarter.id);
+    expect(playerRuntime?.playerIds).toContain(`${playerTeamId}:lurker`);
+    expect(new Set(playerRuntime?.fullRoster.map(p => p.role)).size).toBe(5);
     expect(playerRuntime?.pendingStoryFlags).not.toContain('incoming-signing-pending');
     expect(playerRuntime?.fullRoster.some((player) =>
       player.id === pendingRumor.playerId &&
@@ -610,7 +621,7 @@ describe('transfer window', () => {
   });
 
   it('scrappy underdogs are more vulnerable to poaches from bigger clubs', () => {
-    const buyerId = 'club-meteor-prime';
+    const buyerId = 'club-gilded-kite';
     const scrappySellerId = 'club-local-wolves';
     const stableSellerId = 'club-sovereign';
     const s = session();
@@ -648,7 +659,7 @@ describe('transfer window', () => {
 
   it('syncs a completed teammate departure into world runtime, transfer history, and news', () => {
     const playerTeamId = 'club-starforge';
-    const destinationId = 'club-meteor-prime';
+    const destinationId = 'club-gilded-kite';
     const departingId = `${playerTeamId}:star-awper`;
     const basePlayer = initPlayer({
       name: 'DepartureTester',
@@ -657,6 +668,8 @@ describe('transfer window', () => {
     });
     const s = createSession({
       ...basePlayer,
+      // The incoming role review needs at least one position this player can learn.
+      stats: { ...basePlayer.stats, intelligence: 14, agility: 14, mentality: 14 },
       stage: 'pro',
       round: 96,
       year: 2,
@@ -686,7 +699,7 @@ describe('transfer window', () => {
         departureRound: 96,
         rumorShown: true,
         revealed: true,
-        destTeamName: '流星主队',
+        destTeamName: 'Gilded Kite',
         destClubId: destinationId,
         earlyRecruit: true,
         baseWindowStartRound: 1,
@@ -710,6 +723,7 @@ describe('transfer window', () => {
           worldPlayer(playerTeamId, `${playerTeamId}:lurker`, { role: 'Lurker', archetype: 'rookie-prospect', reputation: 50 }),
         ]),
         [destinationId]: runtime(destinationId, [
+          worldPlayer(destinationId, `${destinationId}:outgoing-awper`),
           worldPlayer(destinationId, `${destinationId}:igl`, { role: 'IGL', archetype: 'system-igl', reputation: 64 }),
           worldPlayer(destinationId, `${destinationId}:entry`, { role: 'Entry', archetype: 'entry-fragger', reputation: 60 }),
           worldPlayer(destinationId, `${destinationId}:support`, { role: 'Support', archetype: 'role-player', reputation: 57 }),
@@ -732,6 +746,9 @@ describe('transfer window', () => {
     const toRuntime = result.session.worldClubs?.runtimeByClubId[destinationId];
 
     expect(fromRuntime?.fullRoster.some((player) => player.id === departingId)).toBe(false);
+    expect(toRuntime?.playerIds).not.toContain(`${destinationId}:outgoing-awper`);
+    expect(toRuntime?.playerIds).toContain(`${destinationId}:lurker`);
+    expect(new Set(toRuntime?.fullRoster.map(p => p.role)).size).toBe(5);
     expect(toRuntime?.fullRoster.some((player) => player.id === departingId && player.clubId === destinationId)).toBe(true);
     expect(result.session.transferHistory?.some((record) =>
       record.playerId === departingId &&
@@ -761,14 +778,14 @@ describe('transfer window', () => {
     };
     s.worldClubs = {
       ...s.worldClubs!,
-      activeClubIds: ['club-meteor-prime', 'club-starforge'],
+      activeClubIds: ['club-gilded-kite', 'club-starforge'],
       runtimeByClubId: {
         ...s.worldClubs!.runtimeByClubId,
-        'club-meteor-prime': runtime('club-meteor-prime', [
-          worldPlayer('club-meteor-prime', 'club-meteor-prime:igl', { role: 'IGL', archetype: 'system-igl', reputation: 64 }),
-          worldPlayer('club-meteor-prime', 'club-meteor-prime:entry', { role: 'Entry', archetype: 'entry-fragger', reputation: 60 }),
-          worldPlayer('club-meteor-prime', 'club-meteor-prime:support', { role: 'Support', archetype: 'role-player', reputation: 57 }),
-          worldPlayer('club-meteor-prime', 'club-meteor-prime:lurker', { role: 'Lurker', archetype: 'role-player', reputation: 55 }),
+        'club-gilded-kite': runtime('club-gilded-kite', [
+          worldPlayer('club-gilded-kite', 'club-gilded-kite:igl', { role: 'IGL', archetype: 'system-igl', reputation: 64 }),
+          worldPlayer('club-gilded-kite', 'club-gilded-kite:entry', { role: 'Entry', archetype: 'entry-fragger', reputation: 60 }),
+          worldPlayer('club-gilded-kite', 'club-gilded-kite:support', { role: 'Support', archetype: 'role-player', reputation: 57 }),
+          worldPlayer('club-gilded-kite', 'club-gilded-kite:lurker', { role: 'Lurker', archetype: 'role-player', reputation: 55 }),
         ], { rebuildPressure: 90, currentForm: 20 }),
       },
     };
@@ -779,7 +796,7 @@ describe('transfer window', () => {
     expect(result.player.forceNextEvent).toBe('chain-rival-poach');
     expect(result.transferRumors?.some((rumor) =>
       rumor.playerId === 'player' &&
-      rumor.toClubId === 'club-meteor-prime' &&
+      rumor.toClubId === 'club-gilded-kite' &&
       !rumor.resolved
     )).toBe(true);
   });
@@ -806,5 +823,280 @@ describe('transfer window', () => {
     const result = runTransferWindow(s, 2);
 
     expect(result.transferHistory?.some((record) => record.toClubId === staticBuyerId)).toBe(true);
+  });
+});
+
+describe('independent club market', () => {
+  const buyerId = 'club-gilded-kite';
+  const sellerId = 'club-starforge';
+
+  function quietClub(clubId: string, ability = 12) {
+    const roles = ['IGL', 'AWPer', 'Entry', 'Support', 'Lurker'] as const;
+    return runtime(clubId, roles.map(role => worldPlayer(clubId, `${clubId}:${role}`, {
+      role, archetype: 'role-player', traits: ['igl', 'steady'], reputation: 55,
+      stats: { agility: ability, constitution: ability, intelligence: ability, mentality: ability, experience: ability },
+    })), { currentForm: 50, rosterStability: 70, internalChemistry: 70 });
+  }
+
+  it('finds a low-ranked starter outside the visible market and keeps both teams intact by role', () => {
+    const s = session();
+    const pool = s.worldClubs!;
+    const buyer = quietClub(buyerId);
+    buyer.rebuildPressure = 95;
+    const seller = quietClub(sellerId);
+    seller.tier = 'pro';
+    seller.vrsScore = 15;
+    const prospect = seller.fullRoster[1]!;
+    prospect.age = 21;
+    prospect.reputation = 28;
+    prospect.stats.agility = 18;
+    prospect.growthSpent = 8;
+    seller.recentResults = [{ round: 43, tier: 'a', result: 'deep-run', note: '进入半决赛' }];
+    const academy = worldPlayer(sellerId, 'waiting-awper', {
+      role: 'AWPer', age: 18, status: 'prospect', archetype: 'rookie-prospect',
+      stats: { agility: 10, constitution: 9, intelligence: 7, mentality: 8, experience: 3 },
+    });
+    seller.academy = [academy];
+    const leaders = ['club-sovereign', 'club-iron-wolves', 'club-northlight', 'club-zenith-legacy', 'club-river-dragon', 'club-local-wolves'];
+    pool.activeClubIds = [];
+    pool.staticClubIds = [...leaders, sellerId, buyerId];
+    pool.runtimeByClubId = Object.fromEntries(leaders.map(id => [id, quietClub(id)]));
+    pool.runtimeByClubId[buyerId] = buyer;
+    pool.runtimeByClubId[sellerId] = seller;
+    const before = structuredClone(s);
+    const after = runTransferWindow(s, 2);
+    expect(s).toEqual(before);
+    expect(after.transferHistory?.[0]).toMatchObject({
+      playerId: prospect.id, fromClubId: sellerId, toClubId: buyerId, type: 'role-fix',
+    });
+    expect(after.transferHistory?.[1]).toMatchObject({ type: 'benching', playerId: buyer.fullRoster[1]!.id });
+    const teams = after.worldClubs!.runtimeByClubId;
+    expect(teams[buyerId]!.fullRoster).toContainEqual(expect.objectContaining({
+      id: prospect.id, growthSpent: 8, stats: prospect.stats, age: 21, reputation: 28,
+    }));
+    expect(teams[buyerId]!.playerIds).toContain(buyer.fullRoster[4]!.id);
+    expect(teams[sellerId]!.playerIds).toContain(academy.id);
+    for (const id of [buyerId, sellerId]) {
+      const team = teams[id]!;
+      expect(new Set(team.fullRoster.map(p => p.role)).size).toBe(5);
+      expect(team.academy).toHaveLength(2);
+      expect(new Set([...team.fullRoster, ...team.academy!].map(p => p.id)).size).toBe(7);
+      expect(team.playerIds).toEqual(team.fullRoster.map(p => p.id));
+    }
+    expect(runTransferWindow(after, 2)).toBe(after);
+    const alternate = structuredClone(s);
+    alternate.worldClubs!.activeClubIds = [...pool.staticClubIds].reverse();
+    alternate.worldClubs!.staticClubIds = [];
+    expect(runTransferWindow(alternate, 2).transferHistory).toEqual(after.transferHistory);
+    const following = runTransferWindow({ ...after, player: { ...after.player, year: 3 } }, 3);
+    expect(following.transferHistory?.filter(record => record.season === 3)).toEqual([]);
+  });
+
+  it('permits a step up in the same division without inventing an academy history', () => {
+    const s = session();
+    const buyer = { ...quietClub(buyerId, 9), rebuildPressure: 90 };
+    const seller = quietClub(sellerId, 16);
+    s.worldClubs!.runtimeByClubId = { [buyerId]: buyer, [sellerId]: seller };
+    expect(runTransferWindow(s, 2).transferHistory).toEqual([]);
+    buyer.vrsScore = seller.vrsScore + 25;
+    const next = runTransferWindow(s, 2);
+    expect(next.transferHistory?.[0]).toMatchObject({ fromClubId: sellerId, toClubId: buyerId });
+    const signed = next.worldClubs!.runtimeByClubId[buyerId]!.fullRoster[0]!;
+    expect(signed.scoutedRound).toBeUndefined();
+    expect(signed.promotedRound).toBeUndefined();
+  });
+
+  it('limits the market to three signings and gives each changed club the next window off', () => {
+    const s = session();
+    s.player.round = 48;
+    const pool = s.worldClubs!;
+    const buyers = [buyerId, 'club-sovereign', 'club-apex-gaming', 'club-phantom-esports'];
+    const sellers = [sellerId, 'club-iron-wolves', 'club-northlight', 'club-zenith-legacy'];
+    pool.activeClubIds = [];
+    pool.staticClubIds = [...buyers, ...sellers];
+    for (const id of buyers) {
+      pool.runtimeByClubId[id] = { ...quietClub(id, 8), rebuildPressure: 100, currentForm: -40 };
+    }
+    for (const id of sellers) {
+      pool.runtimeByClubId[id] = { ...quietClub(id, 16), tier: 'pro' };
+    }
+    const first = runTransferWindow(s, 2);
+    const signings = first.transferHistory!.filter(t => t.fromClubId !== t.toClubId);
+    expect(signings).toHaveLength(3);
+    expect(first.transferHistory!.filter(t => t.type === 'benching')).toHaveLength(3);
+    const changed = new Set(signings.flatMap(t => [t.fromClubId, t.toClubId]));
+    expect(changed.size).toBe(6);
+    const next = runTransferWindow({ ...first, player: { ...first.player, year: 3, round: 96 } }, 3);
+    const following = next.transferHistory!.filter(t => t.season === 3 && t.fromClubId !== t.toClubId);
+    expect(following).toHaveLength(1);
+    expect(changed.has(following[0]!.fromClubId)).toBe(false);
+    expect(changed.has(following[0]!.toClubId)).toBe(false);
+  });
+
+  it('uses only verified highlights from last season when comparing otherwise similar players', () => {
+    const s = session();
+    const thirdId = 'club-iron-wolves';
+    const buyer = quietClub(buyerId);
+    buyer.rebuildPressure = 95;
+    buyer.fullRoster.splice(1, 1);
+    const a = quietClub(sellerId, 14);
+    const b = quietClub(thirdId, 14);
+    a.tier = b.tier = 'pro';
+    const pool = s.worldClubs!;
+    pool.runtimeByClubId = { [buyerId]: buyer, [sellerId]: a, [thirdId]: b };
+    pool.staticClubIds = [thirdId];
+    const selected = () => runTransferWindow(s, 2).transferHistory?.[0]?.playerId;
+    const first = selected();
+    const other = first === a.fullRoster[1]!.id ? b.fullRoster[1]! : a.fullRoster[1]!;
+    const result = {
+      id: 'final', tournamentId: 'y1-a-01', tournamentName: '春季赛', tier: 'a' as const, year: 1,
+      resultYear: 1, resultWeek: 21, signupWeek: 16, round: 20, participants: [],
+      championClubId: other.clubId, runnerUpClubId: buyerId, finalScore: '2-0', createdAt: s.createdAt,
+      standout: { id: other.id, name: other.name, age: other.age, clubId: other.clubId, clubName: '冠军', role: other.role },
+    };
+    pool.tournamentSnapshots = [result];
+    expect(selected()).toBe(other.id);
+    pool.tournamentSnapshots = [{ ...result, championClubId: buyerId }];
+    expect(selected()).toBe(first);
+    pool.tournamentSnapshots = [{ ...result, resultYear: 0 }];
+    expect(selected()).toBe(first);
+  });
+
+  it('does not poach a protected core or replace a stronger starter on a label alone', () => {
+    const s = session();
+    const teams = s.worldClubs!.runtimeByClubId;
+    const seller = teams[sellerId]!;
+    seller.tier = 'pro';
+    seller.rebuildCorePlayerId = seller.fullRoster[0]!.id;
+    expect(runTransferWindow(s, 2).transferHistory).toEqual([]);
+    delete seller.rebuildCorePlayerId;
+    const buyer = quietClub(buyerId, 17);
+    buyer.rebuildPressure = 100;
+    teams[buyerId] = buyer;
+    seller.fullRoster[0]!.archetype = 'superstar';
+    seller.fullRoster[0]!.reputation = 100;
+    expect(runTransferWindow(s, 2).transferHistory).toEqual([]);
+    const definition = getClub(buyerId)!;
+    const demand = scoreTransferDemand(definition, buyer);
+    buyer.fullRoster[0]!.archetype = 'superstar';
+    expect(scoreTransferDemand(definition, buyer)).toEqual(demand);
+  });
+
+  it('repairs a legacy duplicate position without erasing the player, history or skills', () => {
+    const s = session();
+    const club = quietClub(sellerId);
+    club.fullRoster[4]!.role = 'Support';
+    s.worldClubs!.runtimeByClubId = { [sellerId]: club };
+    const after = runTransferWindow(s, 2);
+    const team = after.worldClubs!.runtimeByClubId[sellerId]!;
+    expect(team.playerIds).toEqual(club.fullRoster.map(p => p.id));
+    expect(team.fullRoster.map(p => p.stats)).toEqual(club.fullRoster.map(p => p.stats));
+    expect(new Set(team.fullRoster.map(p => p.role)).size).toBe(5);
+    expect(after.transferHistory).toEqual([]);
+    expect(after.history).toEqual(s.history);
+  });
+});
+
+describe('player transfer approaches', () => {
+  function eliteSession() {
+    const s = session();
+    s.player = {
+      ...s.player, round: 48, fame: 48, stage: 'pro',
+      team: {
+        clubId: 'club-starforge', name: '星锻战队', tag: 'SFG', region: '欧洲',
+        tier: 'top', monthlySalary: 110, joinedRound: 26,
+      },
+    };
+    return s;
+  }
+
+  it('uses the same real elite buyer for the window rumor, weekly event and resulting contract', () => {
+    const s = runTransferWindow(eliteSession(), 2);
+    const rumor = s.transferRumors?.find((item) => item.playerId === 'player');
+    expect(rumor).toMatchObject({ toClubId: 'club-gilded-kite', resolved: false });
+    expect(s.player.tags).not.toContain('promote-eligible');
+    const news = buildWorldTransferNews(s).find((item) => item.source?.resultId === rumor!.id);
+    expect(news?.narrative).toContain('Gilded Kite');
+    expect(news?.narrative).not.toContain('player');
+    const pending = endActionPhase(s).session;
+    expect(pending.currentEvent?.id).toBe('chain-rival-poach');
+    expect(pending.currentEvent?.narrative).toContain('同在顶级联赛的Gilded Kite');
+    expect(pending.currentEvent?.narrative).not.toContain('更高');
+    const { session: next, result } = applyChoice(pending, 'hear-offer', 100);
+    expect(result.success).toBe(true);
+    expect(result.narrative).toContain('Gilded Kite');
+    expect(next.player.pendingOffer).toMatchObject({
+      clubId: rumor!.toClubId, clubName: 'Gilded Kite', tier: 'top', tag: 'GKT',
+    });
+    expect(next.transferRumors?.find((item) => item.id === rumor!.id)?.resolved).toBe(true);
+    expect(next.player.forceNextEvent).not.toBe('chain-rival-poach');
+    const signed = respondTeamOffer(next, true);
+    expect(signed.team).toMatchObject({ clubId: rumor!.toClubId, name: 'Gilded Kite' });
+    expect(signed.pendingOffer).toBeNull();
+  });
+
+  it('closes the player rumor when the approach is declined without issuing an offer', () => {
+    const pending = endActionPhase(runTransferWindow(eliteSession(), 2)).session;
+    const { session: next } = applyChoice(pending, 'reject-poach');
+    expect(next.player.pendingOffer).toBeNull();
+    expect(next.transferRumors?.find((item) => item.playerId === 'player')?.resolved).toBe(true);
+  });
+
+  it('never generates an elite approach from a stale eligibility marker or a transfer ban', () => {
+    for (const id of ['chain-rival-poach', 'chain-team-promote-offer']) {
+      const s = eliteSession();
+      s.player.tags.push('promote-eligible');
+      s.player.forceNextEvent = id;
+      const picked = pickEvent({ player: s.player, session: s, recentEventIds: [], rng: () => 0.5 });
+      expect(picked?.id).not.toBe(id);
+    }
+    const banned = eliteSession();
+    banned.player.tags.push('transfer-ban');
+    const next = runTransferWindow(banned, 2);
+    expect(next.player.forceNextEvent).not.toBe('chain-rival-poach');
+    expect(next.transferRumors?.some((item) => item.playerId === 'player')).toBe(false);
+  });
+
+  it('restores pre-fix saves without replaying history or reviving an expired bid', async () => {
+    const legacy = runTransferWindow(eliteSession(), 2);
+    const past = applyChoice(endActionPhase(runTransferWindow(eliteSession(), 2)).session, 'hear-offer', 100);
+    legacy.history = past.session.history;
+    legacy.player.year = 3;
+    legacy.player.tags.push('promote-eligible');
+    legacy.player.tagExpiry = { ...legacy.player.tagExpiry, 'promote-eligible': 999 };
+    legacy.currentEvent = toPublicEvent(getEventById('chain-rival-poach')!);
+    legacy.phase = 'event';
+    const db = { prepare: () => ({ bind: () => ({ first: async () => ({ data: JSON.stringify(legacy) }) }) }) } as unknown as D1Database;
+    const restored = (await new SessionRepo(db).load(legacy.id))!;
+    expect(restored.player.tags).not.toContain('promote-eligible');
+    expect(restored.player.tagExpiry?.['promote-eligible']).toBeUndefined();
+    expect(restored.player.forceNextEvent).toBeNull();
+    expect(restored.transferRumors?.find((item) => item.playerId === 'player')?.resolved).toBe(true);
+    expect(restored.history).toEqual(legacy.history);
+    expect(restored.currentEvent).toEqual(legacy.currentEvent);
+    const { result, session: next } = applyChoice(restored, 'hear-offer', 100);
+    expect(result.success).toBe(false);
+    expect(result.narrative).toContain('已结束本次招募');
+    expect(next.player.pendingOffer).toBeNull();
+  });
+
+  it.each([
+    ['chain-rival-poach', 'hear-offer'],
+    ['chain-team-promote-offer', 'explore-offer'],
+  ])('generates an eligible higher-tier contract for %s when the mapped rival has been demoted', (id, choice) => {
+    const s = eliteSession();
+    s.player.team!.tier = 'pro';
+    s.worldClubs!.runtimeByClubId['club-starforge']!.tier = 'pro';
+    s.worldClubs!.runtimeByClubId['club-rival-top'] = runtime('club-rival-top', [], { tier: 'pro' });
+    s.player.forceNextEvent = id;
+    const picked = pickEvent({ player: s.player, session: s, recentEventIds: [], rng: () => 0.5 });
+    expect(picked?.id).toBe(id);
+    s.currentEvent = toPublicEvent(picked!);
+    s.phase = 'event';
+    const { session: next, result } = applyChoice(s, choice, 100);
+    expect(result.success).toBe(true);
+    expect(next.player.pendingOffer?.tier).toBe('top');
+    expect(next.player.pendingOffer?.clubId).not.toBe('club-rival-top');
+    expect(picked!.narrative).toContain(next.player.pendingOffer!.clubName);
   });
 });

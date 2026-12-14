@@ -1,12 +1,16 @@
+import { amateurTravelQuote } from './travel.js';
+import { hasAmateurLineup } from '../../../shared/amateur.js';
+import { PLANS_PER_YEAR, seasonStart } from '../../../shared/calendar.js';
 import type { Player, PlayerTeam, ClubTier } from '../types.js';
 import type { Tournament } from '../data/tournaments.js';
+import { careerRounds } from './constants.js';
 import {
   qualificationFallbackSlots,
   qualificationSlotLabel,
   qualificationSlotOwner,
 } from './qualification.js';
 
-const WEEKS_PER_YEAR = 48;
+const WEEKS_PER_YEAR = PLANS_PER_YEAR;
 
 export function playerTeamMeetsRequirement(playerTeam: PlayerTeam | null, required: ClubTier | null): boolean {
   if (!required) return true;
@@ -32,13 +36,17 @@ export function tournamentDirectEntryBypassApplies(
   return true;
 }
 
+export function canUseTeamTicket(player: Player): boolean {
+  return player.team ? player.team.teamStatus === 'starter' : hasAmateurLineup(player);
+}
+
 function hasUsableQualificationSlot(player: Player, tournament: Tournament): boolean {
   if (!tournament.qualificationTargets?.length) return true;
   return tournament.qualificationTargets
     .flatMap((slot) => qualificationFallbackSlots(slot))
     .some((slot) => {
       const owner = qualificationSlotOwner(slot);
-      if (owner === 'team' && player.team?.teamStatus !== 'starter') return false;
+      if (owner === 'team' && !canUseTeamTicket(player)) return false;
       const pool = owner === 'team'
         ? (player.teamQualificationSlots ?? {})
         : (player.qualificationSlots ?? {});
@@ -46,11 +54,19 @@ function hasUsableQualificationSlot(player: Player, tournament: Tournament): boo
     });
 }
 
+export function canReturnToBCircuit(player: Player, tournament: Tournament): boolean {
+  return player.stage === 'pro' && (player.team?.tier === 'semi-pro' || player.team?.tier === 'youth') &&
+    tournament.tier === 'b' && tournament.stages.includes('second');
+}
+
 export function tournamentQualificationStageWaiverApplies(
   player: Player,
   tournament: Tournament,
   playerPoints: number,
 ): boolean {
+  // A relegated club may keep a pro player. Allow its regular B circuit, while
+  // preserving youth-only cups, fame thresholds and qualification requirements.
+  if (canReturnToBCircuit(player, tournament)) return true;
   if (!tournament.qualificationTargets?.length) return false;
   if (tournamentDirectEntryBypassApplies(player.team, tournament, playerPoints)) return true;
   return hasUsableQualificationSlot(player, tournament);
@@ -77,7 +93,17 @@ function parseTournamentYear(tournament: Tournament): number {
 }
 
 function calendarIndex(year: number, week: number): number {
-  return year * WEEKS_PER_YEAR + week;
+  return (year - 1) * WEEKS_PER_YEAR + week;
+}
+
+export function isCareerWeek(year: number, week: number, player?: Player): boolean {
+  return seasonStart(year, player) + week <= careerRounds(player);
+}
+
+// Signup occupies the first week and preparation the next. A first match
+// during the last playable week still counts, regardless of bracket length.
+export function firstMatchFitsCareer(year: number, signupWeek: number, player?: Player): boolean {
+  return isCareerWeek(year, signupWeek + 2, player);
 }
 
 export function tournamentRequiresQualificationSlot(
@@ -91,12 +117,46 @@ export function tournamentRequiresQualificationSlot(
   return true;
 }
 
+function rotationWait(player: Player, tournament: Tournament, week: number) {
+  const review = player.management?.rotation?.untilRound;
+  if (review === undefined) return 0;
+  const date = calendarIndex(parseTournamentYear(tournament), week);
+  const now = calendarIndex(player.year, player.week);
+  return Math.max(0, review - player.round - Math.max(0, date - now));
+}
+
+export function beforeRegistration(player: Player, t: Tournament, week: number) {
+  const window = calendarIndex(parseTournamentYear(t), week);
+  const now = calendarIndex(player.year, player.week);
+  return window > now || (window === now && (player.day ?? 1) < (t.signupDay ?? 1));
+}
+
+// A community entry never confers a club contract, academy status, or
+// a VRS bypass. The same five can redeem an earned A main-stage berth.
+export function amateurEvent(t: Tournament): boolean {
+  return (t.teamRequirement == null && (t.tier === 'c' || t.tier === 'b')) ||
+    (t.tier === 'a' && (t.entryType === 'open_qualifier' && !!t.qualificationTargets?.includes('a-open') ||
+      !!t.qualificationTargets?.includes('a-main')));
+}
+
+export function amateurEntryBlock(player: Player, t: Tournament) {
+  if (player.team) return;
+  if (!amateurEvent(t)) return '需要签约战队';
+  if (player.amateur?.vacancy) return '阵容缺人';
+  if (player.amateur?.notice) return '队友准备离队';
+  if (!hasAmateurLineup(player)) return '需组建五人队';
+  if (player.amateur!.funds < amateurTravelQuote(player, t).total) return '业余队经费不足';
+}
+
 export function canSignUpForTournament(
   player: Player,
   tournament: Tournament,
   playerPoints: number,
   week = player.week ?? 1,
 ): boolean {
+  if (amateurEntryBlock(player, tournament)) return false;
+  if (rotationWait(player, tournament, week)) return false;
+  if (!firstMatchFitsCareer(parseTournamentYear(tournament), week, player)) return false;
   const stageOk = tournament.stages.includes(player.stage);
   const stageWaived = tournamentQualificationStageWaiverApplies(player, tournament, playerPoints);
   if (!stageOk && !stageWaived) return false;
@@ -105,8 +165,8 @@ export function canSignUpForTournament(
   if (tournament.signupWeeks !== 'always' && !tournament.signupWeeks.includes(week)) return false;
   const teamReq = tournament.teamRequirement ?? null;
   const requiresQualificationSlot = tournamentRequiresQualificationSlot(player, tournament, playerPoints);
+  if (!player.team) return !requiresQualificationSlot || hasUsableQualificationSlot(player, tournament);
   if (!playerTeamMeetsRequirement(player.team, teamReq)) {
-    if (!player.team) return false;
     if (tournamentDirectEntryBypassApplies(player.team, tournament, playerPoints)) {
       return true;
     }
@@ -120,18 +180,16 @@ export function canSignUpForTournament(
   return true;
 }
 
-export function resolveTournamentSignupWeek(
+export function tournamentSignupDate(
   player: Player,
   tournament: Tournament,
-  playerPoints: number,
   currentWeek = player.week ?? 1,
   lookaheadWeeks = 12,
-): number | null {
-  if (tournament.signupWeeks === 'always') {
-    return currentWeek;
-  }
-
+): { year: number; week: number } | null {
   const currentYear = player.year ?? 1;
+  if (tournament.signupWeeks === 'always') {
+    return { year: currentYear, week: currentWeek };
+  }
   const currentIndex = calendarIndex(currentYear, currentWeek);
   const tournamentYear = parseTournamentYear(tournament);
   const signupDates = tournament.signupWeeks.map((week) => ({
@@ -146,7 +204,18 @@ export function resolveTournamentSignupWeek(
     })
     .sort((a, b) => calendarIndex(a.year, a.week) - calendarIndex(b.year, b.week))[0];
 
-  if (!candidate) return null;
+  return candidate ?? null;
+}
+
+export function resolveTournamentSignupWeek(
+  player: Player,
+  tournament: Tournament,
+  playerPoints: number,
+  currentWeek = player.week ?? 1,
+  lookaheadWeeks = 12,
+): number | null {
+  const candidate = tournamentSignupDate(player, tournament, currentWeek, lookaheadWeeks);
+  if (!candidate || !firstMatchFitsCareer(candidate.year, candidate.week, player)) return null;
   return canSignUpForTournament(player, tournament, playerPoints, candidate.week) ? candidate.week : null;
 }
 
@@ -163,16 +232,15 @@ export function tournamentOpportunityStatus(
   player: Player,
   tournament: Tournament,
   playerPoints: number,
-  week = resolveTournamentSignupWeek(player, tournament, playerPoints) ?? (player.week ?? 1),
+  week = tournamentSignupDate(player, tournament)?.week ?? (player.week ?? 1),
 ): string {
-  const currentYear = player.year ?? 1;
-  const currentWeek = player.week ?? 1;
-  const currentIndex = calendarIndex(currentYear, currentWeek);
-  const weekIndex = calendarIndex(parseTournamentYear(tournament), week);
-  const isFutureWeek = weekIndex > currentIndex;
+  if (tournament.change?.kind === 'cancelled') return '本届取消';
+  const early = beforeRegistration(player, tournament, week);
+  if (rotationWait(player, tournament, week)) return '轮休中，复评后可报名';
   const stageOk = tournament.stages.includes(player.stage);
   const stageWaived = tournamentQualificationStageWaiverApplies(player, tournament, playerPoints);
   if (!stageOk && !stageWaived) return '阶段不符';
+  if (!firstMatchFitsCareer(parseTournamentYear(tournament), week, player)) return '首战在退役后';
   if (tournament.fameRequired !== undefined && (player.fame ?? 0) < tournament.fameRequired) {
     return `名气不足 ${player.fame ?? 0}/${tournament.fameRequired}`;
   }
@@ -180,12 +248,12 @@ export function tournamentOpportunityStatus(
     return `VRS 不足 ${playerPoints}/${tournament.pointsRequired}`;
   }
   if (tournament.signupWeeks !== 'always' && !tournament.signupWeeks.includes(week)) {
-    return isFutureWeek ? '未到预报名周' : '未到报名周';
+    return early ? '未到预报名期' : '报名未开放';
   }
   const teamReq = tournament.teamRequirement ?? null;
   const teamOk = playerTeamMeetsRequirement(player.team, teamReq);
   const requiresQualificationSlot = tournamentRequiresQualificationSlot(player, tournament, playerPoints);
-  if (!teamOk && !player.team) return '需要战队';
+  if (!player.team && !amateurEvent(tournament)) return '需要签约战队';
   if (!teamOk && !tournament.qualificationTargets?.length) return '战队不足';
   if (!teamOk && tournamentDirectEntryBypassApplies(player.team, tournament, playerPoints)) {
     return '排名直通';
@@ -194,8 +262,8 @@ export function tournamentOpportunityStatus(
     const missing = tournament.qualificationTargets?.[0];
     if (!missing) return '缺资格';
     const owner = qualificationSlotOwner(missing);
-    if (owner === 'team' && player.team?.teamStatus !== 'starter') return '需首发资格';
+    if (owner === 'team' && !canUseTeamTicket(player)) return '需首发资格';
     return `缺${qualificationSlotLabel(missing)}`;
   }
-  return isFutureWeek ? '可预报名' : '可报名';
+  return amateurEntryBlock(player, tournament) ?? (early ? '可预报名' : '可报名');
 }

@@ -6,7 +6,7 @@ export const MEDIA_EVENTS: EventDef[] = [
     type: 'media',
     title: '陈年旧事被翻出来了',
     narrative:
-      '不知道从哪个角落开始，有人把当年你家人病危时你的选择挖了出来。帖子开始发酵，「职业选手抛弃重病家人」的话题冲上热搜，评论区已经炸了。赞助商那边发来邮件要求说明。',
+      '有人把当年你家人病危时的事发上了论坛。帖子被转了几千次，几位记者发来私信，想听你讲讲当时的情况。',
     stages: ['pro'],
     difficulty: 1,
     weight: 0.4,
@@ -25,7 +25,7 @@ export const MEDIA_EVENTS: EventDef[] = [
           traitPenalties: { flashy: 2, media: 1 },
         },
         success: {
-          narrative: '你没有发任何声明。三天后，一个更大的热点把这件事盖了下去。名气有所损失，但没有进一步扩散。赞助商那边算是糊弄过去了。',
+          narrative: '你没有发声明。三天后，讨论慢慢少了，但有些老粉丝还是取关了你。',
           stateDelta: {
             stress: 25,
           },
@@ -37,7 +37,7 @@ export const MEDIA_EVENTS: EventDef[] = [
           },
         },
         failure: {
-          narrative: '沉默被解读成默认。话题热度不降反升，开始有记者联系你的前队友。赞助商已经暂停了部分合作，俱乐部管理层约你谈话了。',
+          narrative: '沉默被解读成默认。话题热度不降反升，开始有记者联系你的前队友，连以前的采访也被人翻了出来。',
           stateDelta: {
             stress: 60,
             feel: -1.0,
@@ -75,7 +75,7 @@ export const MEDIA_EVENTS: EventDef[] = [
           },
         },
         failure: {
-          narrative: '道歉被解读成公关稿，「太晚了」「装什么呢」的声音铺天盖地。你真诚的部分没有人看到，看到的只有狼狈。赞助商减少了合作频次。',
+          narrative: '道歉被当成了公关稿。有人把你几年前的采访和这次的声明放在一起，逐句对照。争论一直持续到深夜。',
           stateDelta: {
             stress: 50,
             feel: -1.5,
@@ -96,21 +96,22 @@ export const MEDIA_EVENTS: EventDef[] = [
     type: 'media',
     title: '赛后采访',
     narrative:
-      '你摘下耳机，采访的话筒已经伸过来：「这把最后那波是怎么想的？」',
+      '赛后，记者约你复盘最后一个关键回合。「当时是谁先提出要换节奏的？」',
     stages: ['second', 'pro'],
     difficulty: 1,
+    requireTags: ['has-team'],
     choices: [
       {
         id: 'credit-team',
         label: '把功劳给队友',
-        description: '政治正确但真诚。',
+        description: '谈谈队友在关键回合的配合。',
         check: {
           primary: 'mentality',
           dc: 8,
           traitBonuses: { support: 2, steady: 2 },
         },
         success: {
-          narrative: '你提到了 IGL 的指挥和替补兄弟的默契。赞助商私信了俱乐部。',
+          narrative: '你讲了队友的报点和补位。采访播出后，赞助商联系了俱乐部。',
           stateDelta: {
             feel: 0.5,
           },

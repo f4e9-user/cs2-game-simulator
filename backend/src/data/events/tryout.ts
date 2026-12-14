@@ -109,16 +109,16 @@ export const PROMOTION_EVENTS: EventDef[] = [
   {
     id: 'promotion-youth-to-second',
     type: 'tryout',
-    title: '二线合同邀约',
+    title: '半职业合同邀约',
     narrative:
-      '联赛结束后，一支二线战队的领队在更衣室外等着你。他说队里有个坑位空出来了，问你有没有兴趣签一份正式合同。',
+      '联赛结束后，一支半职业战队的领队在更衣室外等着你。他说队里有个坑位空出来了，问你有没有兴趣签一份正式合同。',
     stages: ['youth'],
     difficulty: 3,
     weight: 0,
     choices: [
       {
         id: 'accept-second-offer',
-        label: '签合同，加入二线战队',
+        label: '签合同，加入半职业战队',
         description: '正式走上职业化道路。',
         check: {
           primary: 'experience',
@@ -127,7 +127,7 @@ export const PROMOTION_EVENTS: EventDef[] = [
           traitBonuses: { steady: 2, grinder: 2 },
         },
         success: {
-          narrative: '合同签下，你正式成为二线战队的一员。新的起点，新的压力，也有新的资源。',
+          narrative: '合同签下，你拿到了半职业合同，领队把下周的训练赛安排发给了你。',
           stateDelta: {
             stress: 5,
           },
@@ -190,7 +190,7 @@ export const PROMOTION_EVENTS: EventDef[] = [
       {
         id: 'decline-second-offer',
         label: '暂时谢绝，继续积累联赛经验',
-        description: '还没准备好二线节奏，先在联赛再打几场。',
+        description: '还没准备好半职业节奏，先在联赛再打几场。',
         check: { primary: 'experience', dc: 0 },
         success: {
           narrative: '你礼貌拒绝了邀约。领队点点头说"想好了随时联系"。机会是否还在，取决于你接下来的表现。',
@@ -313,9 +313,9 @@ export const TRYOUT_EVENTS: EventDef[] = [
   {
     id: 'tryout-invite',
     type: 'tryout',
-    title: '二线战队的试训邀约',
+    title: '半职业战队的试训邀约',
     narrative:
-      '一支二线战队的星探私信你：在城市赛里看过你的几场比赛，想让你去参加一次试训，三天吃住自付，第四天打训练赛定去留。',
+      '一支半职业战队的星探私信你：在城市赛里看过你的几场比赛，想让你去参加一次试训，三天吃住自付，第四天打训练赛定去留。',
     stages: ['youth'],
     difficulty: 3,
     requireTags: ['elite-prospect', 'has-open-match-exp'],
@@ -365,7 +365,7 @@ export const TRYOUT_EVENTS: EventDef[] = [
           traitBonuses: { tactical: 2, streamer: 1, media: 1 },
         },
         success: {
-          narrative: '对方同意报销路费并保留后续试训席位。你没有马上签下二线合同，但这次沟通让他们记住了你的名字。',
+          narrative: '对方同意报销路费并保留后续试训席位。你没有马上签下半职业合同，但这次沟通让他们记住了你的名字。',
           stateDelta: {
             feel: 0.4,
             stress: -5,
@@ -388,21 +388,21 @@ export const TRYOUT_EVENTS: EventDef[] = [
       },
       {
         id: 'decline-tryout',
-        label: '拒绝，先把路人分刷到前 100',
-        description: '继续在舒适区。',
+        label: '婉拒，留出时间冲天梯',
+        description: '暂时放弃这次试训，靠高分局争取下一次机会。',
         check: {
           primary: 'experience',
           dc: 7,
           traitBonuses: { solo: 2 },
         },
         success: {
-          narrative: '你专心打路人，三天后天梯前 100，但机会窗口关上了。',
+          narrative: '你谢过对方，给自己定下了新的排位目标。',
           stateDelta: {
             feel: 0.1,
           },
         },
         failure: {
-          narrative: '你天梯也没打上去，机会又没抓住。',
+          narrative: '听说俱乐部把试训名额给了别人，你有点后悔。',
           stateDelta: {
             feel: -1,
             tilt: 1,

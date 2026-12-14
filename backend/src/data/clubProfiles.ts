@@ -101,7 +101,8 @@ const STYLE_BY_TIER: Record<string, RosterStyle> = {
 };
 
 export function getClubProfile(clubId: string, tier?: string, archetype?: ClubArchetype): ClubProfile {
-  const resolvedArchetype = archetype ?? CLUBS.find((club) => club.id === clubId)?.clubArchetype;
+  const resolvedArchetype = archetype ?? (clubId.includes('@') ? 'regional-pride'
+    : CLUBS.find((club) => club.id === clubId)?.clubArchetype);
   const archetypePreset = resolvedArchetype ? ARCHETYPE_PROFILE[resolvedArchetype] : {};
   const override = PROFILE_OVERRIDES[clubId] ?? {};
   const rosterStyle = override.rosterStyle

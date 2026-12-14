@@ -1,7 +1,23 @@
+import { clubTravelExpense } from './travel.js';
+import { WEEKS_PER_YEAR } from './constants.js';
+import { academyParentId, CLUB_TIER_LABELS as TIER_LABELS } from '../../../shared/clubNames.js';
+import { leagueHistoryFor } from '../../../shared/leagueHistory.js';
+import { settlePendingPlayoffs } from './eventResults.js';
+import { resultWeekOffset } from './calendar.js';
+import type { BusinessBulletin } from '../../../shared/clubBusiness.js';
+import { finalizeAnnualRanking } from './annualRanking.js';
+import { tickLeagueMedia } from './leagueMedia.js';
+import { coverTournament, publishAnnualRanking, tickRankingDiscussion } from './rankingPress.js';
+import { businessPower, initialBusiness, organizationId, previewClubBusiness, regionEntryBonus, settleClubBusiness } from './clubBusiness.js';
+import { releaseFromClub } from './club.js';
+import { settlePlayerMarket } from './playerMarket.js';
+import { marketRivalries, rivalsFor, currentRivalry, clashText } from './chronicle.js';
+import { recordCash } from './economy.js';
+import { applyMoneyTransaction } from './money.js';
 import { CLUBS, getClub } from '../data/clubs.js';
 import { clubArchetype, clubCapital, clubHeritage } from '../data/clubIdentity.js';
 import { getClubProfile } from '../data/clubProfiles.js';
-import { buildYearTournaments, getTournament, type Tournament } from '../data/tournaments.js';
+import { buildYearTournaments, countsAsTitle, getTournament, type Tournament } from '../data/tournaments.js';
 import { completeTournamentInstance, createTournamentInstance } from './tournamentInstance.js';
 import type {
   Club,
@@ -21,19 +37,25 @@ import type {
   Stage,
   TeamIdentity,
   TeammateRole,
-  TeammateStats,
   TournamentTier,
+  TransferRecord,
   WorldTournamentParticipant,
   WorldTournamentSnapshot,
   WorldClubPool,
   WorldPlayer,
 } from '../types.js';
 import { applyAgeToStats } from './age.js';
+import {
+  developClubRoster, fillAcademy, retireVeterans, rosterSkills, scoutScore, syncClubTraining, updateTeamRoster, worldPlayerToTeammate,
+} from './npcDevelopment.js';
 import { makeRng, stageIndex } from './resolver.js';
-import { generateSeasonGoal, settleSeasonGoal } from './seasonGoal.js';
+import { starterName as randomName } from './worldNames.js';
+import { generateSeasonGoal, isRookie, seasonGoalLabel, settleSeasonGoal } from './seasonGoal.js';
 import { evaluateStagePressure, minimumStageForTeamTier } from './stageProgression.js';
-import { runTransferWindow } from './transferWindow.js';
-import { nowIso } from './utils.js';
+import { PROMOTION_RETRY_ROUNDS } from './stages.js';
+import { divisionChanges, rememberMajor } from './worldSeason.js';
+import { runTransferWindow, TRANSFER_HISTORY_LIMIT } from './transferWindow.js';
+import { clampFame, nowIso } from './utils.js';
 
 const WORLD_CLUBS_VERSION = 2;
 const ROLES: TeammateRole[] = ['IGL', 'AWPer', 'Entry', 'Support', 'Lurker'];
@@ -57,9 +79,6 @@ const BASELINE_VRS_RANGE: Record<ClubTier, [number, number]> = {
   pro: [45, 120],
   top: [120, 220],
 };
-const CN_SURNAMES = ['李', '王', '张', '刘', '陈', '杨', '赵', '黄', '周', '吴'];
-const CN_GIVENS = ['Zero', 'Fox', 'Stone', 'Rain', 'Dusk', 'Ming', 'K', 'Lance', 'Nova', 'Wave'];
-const EN_NICKS = ['Breach', 'Flicker', 'Rook', 'Vector', 'Anchor', 'Cipher', 'Mantis', 'Blitz', 'Quartz', 'Orbit'];
 
 function hashString(s: string): number {
   let h = 2166136261;
@@ -68,10 +87,6 @@ function hashString(s: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
-}
-
-function pick<T>(items: readonly T[], rng: () => number): T {
-  return items[Math.floor(rng() * items.length)]!;
 }
 
 function weightedPick<T extends string>(
@@ -88,25 +103,32 @@ function weightedPick<T extends string>(
   return items[items.length - 1]!;
 }
 
-function randomName(club: Club, index: number, rng: () => number): string {
-  if (rng() < 0.55) return `${pick(CN_SURNAMES, rng)}${pick(CN_GIVENS, rng)}`;
-  return `${club.tag}_${pick(EN_NICKS, rng)}${index + 1}`;
-}
-
 function rollStat(min: number, max: number, rng: () => number): number {
   return min + Math.floor(rng() * (max - min + 1));
 }
 
+// Opening form reflects the late-2025 competitive field. It only seeds
+// invitations, never map outcomes or future winners. Values are in game units.
+const openingForm: Record<string, number> = {
+  'club-nova-titan': 211, 'club-canopy': 201, 'club-gilded-kite': 193,
+  'club-burrow': 186, 'club-sovereign': 175, 'club-mongol-pride': 176,
+  'club-zenith-legacy': 168, 'club-steppe-titan': 166, 'club-titan-corp': 136,
+  'club-dragon-corp': 106, 'club-river-dragon': 95, 'club-mars-esports': 74,
+};
+
 function baselineVrsScore(session: GameSession, club: Club): number {
   const [min, max] = BASELINE_VRS_RANGE[club.tier];
   const rng = makeRng(hashString(`${session.id}:club-baseline-vrs:${club.id}:${session.player.year ?? 1}`));
+  const form = session.worldClubs?.historyEdition === 2 && session.player.year === 1
+    ? openingForm[club.id] : undefined;
+  if (form !== undefined) return clamp(form + Math.floor(rng() * 19) - 9, min, max);
   return min + Math.floor(rng() * (max - min + 1));
 }
 
 function rivalDisplayIdentity(session: GameSession, club: Club): Pick<ClubRuntimeState, 'displayName' | 'displayTag' | 'displayRegion'> {
   if (!club.isRival || typeof club.rivalIndex !== 'number') return {};
   const rival = session.player.rivals[club.rivalIndex];
-  if (rival) {
+  if (rival && !rival.clubId) {
     return {
       displayName: rival.name,
       displayTag: rival.tag,
@@ -151,7 +173,7 @@ function randomAge(tier: ClubTier, rng: () => number): number {
 
 function playerArchetypeFor(role: TeammateRole, club: Club, rng: () => number): PlayerArchetype {
   if (club.tier === 'youth' && rng() < 0.55) return 'rookie-prospect';
-  if (role === 'AWPer') return rng() < 0.45 ? 'star-awper' : 'clutch-specialist';
+  if (role === 'AWPer') return rng() < 0.45 && (club.tier === 'pro' || club.tier === 'top') ? 'star-awper' : 'clutch-specialist';
   if (role === 'Entry') return rng() < 0.55 ? 'entry-fragger' : 'volatile-talent';
   if (role === 'IGL') return 'system-igl';
   if (role === 'Support') return rng() < 0.5 ? 'role-player' : 'veteran-anchor';
@@ -191,7 +213,7 @@ function addNeedIdentity(identities: TeamIdentity[], identity: TeamIdentity): Te
 }
 
 export function deriveRosterNeed(runtime: ClubRuntimeState): RosterNeed {
-  const profile = getClubProfile(runtime.clubId, runtime.tier);
+  const profile = getClubProfile(organizationId(runtime), runtime.tier);
   const roles = new Set(runtime.fullRoster.filter((player) => player.status === 'starter').map((player) => player.role));
   const traits = new Set(runtime.fullRoster.flatMap((player) => player.traits));
   let neededRoles: TeammateRole[] = [];
@@ -298,12 +320,32 @@ const TIER_SALARY_RANGE: Record<ClubTier, [number, number]> = {
   pro: [50, 90],
   top: [90, 150],
 };
-const TIER_LABELS: Record<ClubTier, string> = {
-  youth: '青训',
-  'semi-pro': '二线',
-  pro: '职业',
-  top: '豪门',
-};
+
+// Only clubs that changed division need to replace their original market terms.
+export function clubForSeason(club: Club, session?: GameSession): Club {
+  const runtime = session?.worldClubs?.runtimeByClubId[club.id];
+  const tier = runtime?.tier;
+  if (!tier || !runtime) return club;
+  if (runtime.displayName && runtime.displayTag && runtime.displayRegion) {
+    club = { ...club, name: runtime.displayName, tag: runtime.displayTag, region: runtime.displayRegion };
+  }
+  if (runtime.business && organizationId(runtime) !== club.id) {
+    club = { ...club, capital: runtime.business.ownerCapital, heritage: 15, clubArchetype: 'regional-pride' };
+  } else if (runtime.business?.lastOwnerChangeSeason) {
+    club = { ...club, capital: runtime.business.ownerCapital };
+  }
+  if (tier === club.tier) return club;
+  const [min, max] = TIER_SALARY_RANGE[tier];
+  return {
+    ...club,
+    tier,
+    requiredStage: minimumStageForTeamTier(tier),
+    requiredFame: tier === 'top' ? 30 : tier === 'pro' ? 15 : undefined,
+    salaryRange: [min, max],
+    baseSalary: Math.round((min + max) / 2),
+  };
+}
+
 
 function adjacentTier(tier: ClubTier, delta: 1 | -1): ClubTier {
   const idx = CLUB_TIER_ORDER.indexOf(tier);
@@ -317,10 +359,10 @@ function tierDirection(fromTier: ClubTier, toTier: ClubTier): ClubTierChange['di
 function tierChangeSummary(fromTier: ClubTier, toTier: ClubTier): string {
   const direction = tierDirection(fromTier, toTier);
   if (direction === 'promotion') {
-    if (toTier === 'top') return '战队升入豪门行列';
+    if (toTier === 'top') return '战队升入世界强队行列';
     return `战队升入${TIER_LABELS[toTier]}层级`;
   }
-  if (fromTier === 'top') return '战队跌出豪门行列';
+  if (fromTier === 'top') return '战队跌出世界强队行列';
   if (fromTier === 'pro') return '战队跌出职业层级';
   return `战队降至${TIER_LABELS[toTier]}层级`;
 }
@@ -344,23 +386,11 @@ function salaryForTierChange(currentSalary: number, toTier: ClubTier, direction:
   return clamp(scaled, min, max);
 }
 
-function adjustStatsForTierChange<T extends TeammateStats>(stats: T, direction: ClubTierChange['direction']): T {
-  const delta = direction === 'promotion' ? 1 : -1;
-  return {
-    ...stats,
-    agility: clamp(stats.agility + delta, 0, 20),
-    intelligence: clamp(stats.intelligence + delta, 0, 20),
-    mentality: clamp(stats.mentality + delta, 0, 20),
-    experience: clamp(stats.experience + delta, 0, 20),
-  };
-}
-
 function adjustClubRosterForTierChange(runtime: ClubRuntimeState, direction: ClubTierChange['direction']): ClubRuntimeState {
   return {
     ...runtime,
     fullRoster: runtime.fullRoster.map((player) => ({
       ...player,
-      stats: adjustStatsForTierChange(player.stats, direction),
       internalChemistry: player.internalChemistry === undefined
         ? player.internalChemistry
         : clamp(player.internalChemistry + (direction === 'promotion' ? 2 : -2), 0, 100),
@@ -374,7 +404,6 @@ function adjustPlayerRosterForTierChange(player: Player, direction: ClubTierChan
     ...player,
     roster: player.roster.map((teammate) => ({
       ...teammate,
-      stats: adjustStatsForTierChange(teammate.stats, direction),
       chemistry: teammate.chemistry === undefined
         ? teammate.chemistry
         : clamp(teammate.chemistry + (direction === 'promotion' ? 2 : -2), 0, 100),
@@ -392,16 +421,23 @@ function syncPlayerTeamTierFromRuntime(player: Player, runtimeByClubId: Record<s
   const minStage = minimumStageForTeamTier(runtime.tier);
   const nextStage = stageIndex(minStage) > stageIndex(player.stage) ? minStage : player.stage;
   const adjustedPlayer = adjustPlayerRosterForTierChange(player, direction);
+  const pending = adjustedPlayer.pendingMatch;
+  const expiredTeamEntry = pending?.qualificationSlotOwner === 'team' &&
+    (pending.resolveYear < player.year || (pending.resolveYear === player.year && pending.resolveWeek < player.week));
   return {
     ...adjustedPlayer,
-    pendingMatch: adjustedPlayer.pendingMatch?.qualificationSlotOwner === 'team' ? null : adjustedPlayer.pendingMatch,
+    // A consumed ticket belongs to the draw. Changing division does not change clubs.
+    pendingMatch: expiredTeamEntry ? null : pending,
     teamQualificationSlots: {},
     teamQualificationSlotBatches: [],
     stage: nextStage,
+    promotionPending: nextStage !== player.stage ? null : player.promotionPending,
     team: {
       ...currentTeam,
       tier: runtime.tier,
-      monthlySalary: salaryForTierChange(currentTeam.monthlySalary, runtime.tier, direction),
+      monthlySalary: player.management?.contract && player.management.contract.kind !== 'standard'
+        ? currentTeam.monthlySalary
+        : salaryForTierChange(currentTeam.monthlySalary, runtime.tier, direction),
       lastTierChange: change,
     },
   };
@@ -411,7 +447,7 @@ function stageLabel(stage: Stage): string {
   const labels: Record<Stage, string> = {
     rookie: '路人新人',
     youth: '青训',
-    second: '二线',
+    second: '半职业',
     pro: '职业',
     retired: '退役',
   };
@@ -440,11 +476,24 @@ function buildStageNewsItem(
   };
 }
 
-function generateFullRoster(session: GameSession, club: Club): WorldPlayer[] {
-  const profile = getClubProfile(club.id, club.tier);
+function publishClubBulletins(session: GameSession, bulletins: BusinessBulletin[]): GameSession {
+  if (!bulletins.length) return session;
+  const weeklyNews = [...(session.weeklyNews ?? [])];
+  for (const bulletin of bulletins) {
+    if (weeklyNews.some(item => item.eventId === bulletin.id)) continue;
+    const item = buildStageNewsItem(bulletin.id, bulletin.title, bulletin.text, session.player);
+    weeklyNews.push({ ...item, source: { ...item.source, clubId: bulletin.clubId } });
+  }
+  return { ...session, weeklyNews };
+}
+
+function generateFullRoster(session: GameSession, club: Club, profileId: string): WorldPlayer[] {
+  const profile = getClubProfile(profileId, club.tier);
   const rng = makeRng(hashString(`${session.id}:club-runtime:${club.id}:${session.player.year ?? 1}`));
   const availableRoles = [...ROLES];
   const roster: WorldPlayer[] = [];
+  const opening = session.worldClubs?.historyEdition && session.player.year === 1
+    ? leagueHistoryFor(session.worldClubs.historyEdition).openingLineups.get(profileId) : undefined;
   for (let i = 0; i < 5; i++) {
     const role = weightedPick(availableRoles, profile.roleBias, rng);
     const archetype = playerArchetypeFor(role, club, rng);
@@ -466,24 +515,46 @@ function generateFullRoster(session: GameSession, club: Club): WorldPlayer[] {
       joinedRound: Math.max(0, (session.player.round ?? 0) - Math.floor(rng() * 24)),
       internalChemistry: 40 + Math.floor(rng() * 25),
     });
+    // Keep the seeded skill, personality and role draws for every slot.
+    // A historic star is well known, but can still have a poor season.
+    const veteran = opening?.[i];
+    if (veteran) {
+      const member = roster[i]!;
+      member.name = veteran.name;
+      member.region = veteran.region ?? club.region;
+      member.age = veteran.age;
+      if (i === 0 && club.tier === 'top') {
+        member.reputation = Math.max(85, member.reputation);
+        member.archetype = 'superstar';
+      }
+    }
   }
   return roster;
 }
 
-export function createClubRuntimeState(session: GameSession, clubId: string): ClubRuntimeState {
-  const club = getClub(clubId);
+export function createClubRuntimeState(session: GameSession, clubId: string, replacement?: Club): ClubRuntimeState {
+  const club = replacement ?? getClub(clubId);
   if (!club) throw new Error(`未知俱乐部: ${clubId}`);
-  const profile = getClubProfile(club.id, club.tier, clubArchetype(club));
+  const profileId = replacement ? clubId + '@' + session.player.year : clubId;
+  const profile = getClubProfile(profileId, club.tier, clubArchetype(club));
   const baseline = styleBaseline(profile.rosterStyle);
   const identityBaseline = applyIdentityToBaseline(baseline, club);
+  const display = rivalDisplayIdentity(session, club);
   return withVrsScore({
+    ...(session.player.legacySeasons && { legacySeasons: session.player.legacySeasons }),
     clubId,
     tier: club.tier,
-    ...rivalDisplayIdentity(session, club),
+    ...display,
+    business: club.isRival ? undefined : initialBusiness(club),
     baselineVrsScore: baselineVrsScore(session, club) + heritageVrsBonus(club),
-    fullRoster: generateFullRoster(session, club),
+    fullRoster: generateFullRoster(session, {
+      ...club,
+      tag: display.displayTag ?? club.tag,
+      region: display.displayRegion ?? club.region,
+    }, profileId),
     ...identityBaseline,
     seasonPoints: 0,
+    seasonRecord: { events: 0, wins: 0, titles: 0, majorTitles: 0 },
     vrsScore: 0,
     qualificationState: {
       eligibleTiers: eligibleTiersForClub(club.tier),
@@ -531,9 +602,9 @@ function worldTournamentResultValue(tier: TournamentTier, result: 'win' | 'deep-
 function addWeeks(year: number, week: number, offset: number): { year: number; week: number } {
   let y = year;
   let w = week + offset;
-  while (w > 48) {
+  while (w > WEEKS_PER_YEAR) {
     y += 1;
-    w -= 48;
+    w -= WEEKS_PER_YEAR;
   }
   return { year: y, week: w };
 }
@@ -546,7 +617,7 @@ function tournamentSignupWeek(tournament: Tournament): number | null {
 function tournamentResultDate(tournament: Tournament, year: number): { year: number; week: number } | null {
   const signupWeek = tournamentSignupWeek(tournament);
   if (!signupWeek) return null;
-  return addWeeks(year, signupWeek, Math.max(2, tournament.bracket.length));
+  return addWeeks(year, signupWeek, resultWeekOffset(tournament));
 }
 
 function tournamentSnapshotId(tournament: Tournament, resultYear: number, resultWeek: number): string {
@@ -606,13 +677,13 @@ export function resolveClubDisplayInfo(session: GameSession, clubId: string): Cl
   }
   if (club.isRival && typeof club.rivalIndex === 'number') {
     const rival = session.player.rivals[club.rivalIndex];
-    if (rival) {
+    if (rival && !rival.clubId) {
       return {
         clubId,
         name: rival.name,
         tag: rival.tag,
         region: rival.region,
-        tier: club.tier,
+        tier: runtime?.tier ?? club.tier,
       };
     }
   }
@@ -621,11 +692,11 @@ export function resolveClubDisplayInfo(session: GameSession, clubId: string): Cl
     name: club.name,
     tag: club.tag,
     region: club.region,
-    tier: club.tier,
+    tier: runtime?.tier ?? club.tier,
   };
 }
 
-function withVrsScore(club: ClubRuntimeState): ClubRuntimeState {
+export function withVrsScore(club: ClubRuntimeState): ClubRuntimeState {
   return {
     ...club,
     vrsScore: computeClubVrsScore(club),
@@ -650,7 +721,7 @@ export function calculateClubPower(club: ClubRuntimeState): number {
     (club.activeStorylines.includes('star-breakout') ? 1 : 0) -
     (club.activeStorylines.includes('chemistry-crisis') ? 2 : 0) -
     (club.activeStorylines.includes('fallen-giant') ? 2 : 0);
-  return Math.round((rosterPower + formModifier + chemistryModifier + trustModifier + storylineModifier) * 10) / 10;
+  return Math.round((rosterPower + formModifier + chemistryModifier + trustModifier + storylineModifier + businessPower(club)) * 10) / 10;
 }
 
 function updateQualificationFromResult(
@@ -682,6 +753,34 @@ function updateQualificationFromResult(
     };
   }
   return withVrsScore({ ...club, qualificationState });
+}
+
+export { countsAsTitle };
+
+// Count a tournament once, after its final. Qualifiers can earn a place or
+// influence form, but are not trophy wins.
+export function recordTournamentStanding(
+  club: ClubRuntimeState, tournament: Tournament, result: 'win' | 'deep-run' | 'early-exit',
+  mvpId?: string,
+): ClubRuntimeState {
+  const record = club.seasonRecord;
+  const title = result === 'win' && countsAsTitle(tournament);
+  const fullRoster = mvpId ? club.fullRoster.map(p => p.id === mvpId && p.status === 'starter'
+    ? { ...p, reputation: Math.min(100, p.reputation + (tournament.tier === 'major' ? 5 : title ? 2 : 1)) }
+    : p) : club.fullRoster;
+  const travel = club.business ? clubTravelExpense(club.displayRegion ?? getClub(club.clubId)?.region, tournament) : 0;
+  return updateQualificationFromResult({
+    ...club, fullRoster,
+    ...(travel && club.business
+      ? { business: { ...club.business, pendingTravel: (club.business.pendingTravel ?? 0) + travel } }
+      : {}),
+    seasonRecord: {
+      events: (record?.events ?? 0) + 1,
+      wins: (record?.wins ?? 0) + Number(result === 'win'),
+      titles: (record?.titles ?? 0) + Number(title),
+      majorTitles: (record?.majorTitles ?? 0) + Number(title && tournament.tier === 'major'),
+    },
+  }, tournament, result);
 }
 
 function applyRuntimeResult(
@@ -728,10 +827,10 @@ function tickRuntime(
   tickRound: number,
   tickType: string,
 ): ClubRuntimeState {
-  const profile = getClubProfile(club.clubId, club.tier);
+  const profile = getClubProfile(organizationId(club), club.tier);
   const rng = makeRng(hashString(`${session.id}:club-tick:${club.clubId}:${tickRound}:${tickType}`));
   const power = calculateClubPower(club);
-  let currentForm = club.currentForm + Math.floor(rng() * 9) - 4;
+  let currentForm = Math.round(club.currentForm * 0.88) + Math.floor(rng() * 9) - 4;
   let clubTrust = club.clubTrust;
   let rosterStability = club.rosterStability;
   let internalChemistry = club.internalChemistry;
@@ -773,14 +872,14 @@ function tickRuntime(
   return withVrsScore(next);
 }
 
-function applyWorldTournamentTick(session: GameSession, tickRound: number, tickType: string): GameSession {
+export function applyWorldTournamentTick(session: GameSession, tickRound: number, tickType: string): GameSession {
   const pool = session.worldClubs;
-  if (!pool || tickType !== 'round') return session;
-  const week = session.player.week ?? (((Math.max(1, tickRound) - 1) % 48) + 1);
+  if (!pool || tickType !== 'round' || (session.player.day ?? 7) < 7) return session;
+  const week = session.player.week ?? (((Math.max(1, tickRound) - 1) % WEEKS_PER_YEAR) + 1);
   const year = session.player.year ?? pool.season;
   const candidateTournaments = [
-    ...buildYearTournaments(Math.max(1, year - 1)),
-    ...buildYearTournaments(year),
+    ...(year > 1 ? buildYearTournaments(year - 1, session.player) : []),
+    ...buildYearTournaments(year, session.player),
   ];
   const tournaments = candidateTournaments.filter((tournament) => {
     const tournamentYear = Number(/^y(\d+)-/.exec(tournament.id)?.[1] ?? year);
@@ -790,18 +889,19 @@ function applyWorldTournamentTick(session: GameSession, tickRound: number, tickT
   if (tournaments.length === 0) return session;
 
   let nextSession = session;
-  let runtimeByClubId = { ...pool.runtimeByClubId };
+  const runtimeByClubId = { ...pool.runtimeByClubId };
   let processedTickKeysByClubId = { ...pool.processedTickKeysByClubId };
   let tournamentSnapshots = [...(pool.tournamentSnapshots ?? [])];
+  let majorHistory = pool.majorHistory;
+  let chronicle = pool.chronicle;
+  let { annualRanking, media, reports } = pool;
   const candidateIds = unique([...pool.activeClubIds, ...pool.relevantClubIds, ...pool.staticClubIds]);
   const playerClubId = session.player.team?.clubId;
 
   for (const tournament of tournaments) {
-    if (
-      session.activeTournamentInstance &&
-      session.activeTournamentInstance.status !== 'completed' &&
-      session.activeTournamentInstance.tournamentId === tournament.id
-    ) {
+    if (session.activeTournamentInstance?.tournamentId === tournament.id ||
+        pool.pendingPlayoffs?.draw.tournamentId === tournament.id ||
+        session.tournamentHistory?.some(entry => entry.tournamentId === tournament.id && entry.championClubId)) {
       continue;
     }
     const tournamentYear = Number(/^y(\d+)-/.exec(tournament.id)?.[1] ?? year);
@@ -809,35 +909,45 @@ function applyWorldTournamentTick(session: GameSession, tickRound: number, tickT
     const resultDate = tournamentResultDate(tournament, tournamentYear);
     if (!signupWeek || !resultDate) continue;
     const snapshotId = tournamentSnapshotId(tournament, resultDate.year, resultDate.week);
-    if (tournamentSnapshots.some((snapshot) => snapshot.id === snapshotId)) continue;
+    // A legacy calendar may already have awarded this edition on another date.
+    if (tournamentSnapshots.some((snapshot) => snapshot.tournamentId === tournament.id || snapshot.id === snapshotId)) continue;
     const processedTournamentKey = `world-tournament:${snapshotId}`;
     if ((processedTickKeysByClubId.__global ?? []).includes(processedTournamentKey)) continue;
 
-    const targetParticipantCount = tournament.tier === 'major' ? 32 : 12;
-    const tournamentCandidateIds = tournament.tier === 'major'
+    const targetParticipantCount = tournament.tier === 'major' ? 32 : tournament.tier === 's-class' ? 16 : 12;
+    const tournamentCandidateIds = tournament.tier === 'major' || tournament.tier === 's-class'
       ? unique([...candidateIds, ...CLUBS.filter((club) => !club.isRival).map((club) => club.id)])
       : candidateIds;
-    const sortedCandidateIds = tournamentCandidateIds
-      .filter((clubId) => {
-        const club = getClub(clubId);
-        return Boolean(club && !club.isRival);
+    // Separate invitations (VRS) from open events. In the latter, rotate
+    // entrants across the calendar so a low seed can earn its way up.
+    const candidates = tournamentCandidateIds.filter(id => {
+      const club = getClub(id);
+      return club && !club.isRival && id !== playerClubId;
+    }).map(id => runtimeByClubId[id] ?? createClubRuntimeState(nextSession, id));
+    const major = tournament.tier === 'major';
+    const sortedCandidateIds = candidates.filter(c => !major || c.tier !== 'youth')
+      .sort((a, b) => computeClubVrsScore(b) - computeClubVrsScore(a) || a.clubId.localeCompare(b.clubId))
+      .map(c => c.clubId);
+    const qualifiedIds = candidates
+      .filter(c => c.qualificationState.eligibleTiers.includes(tournament.tier))
+      .map(c => {
+        const draw = makeRng(hashString(`${session.id}:entries:${tournament.id}:${c.clubId}`))();
+        const score = major ? computeClubVrsScore(c) : draw * 3 + regionEntryBonus(c) + Math.min(2, c.vrsScore / 100) -
+          (c.seasonRecord?.events ?? 0) * 0.65;
+        return { id: c.clubId, score };
       })
-      .filter((clubId) => clubId !== playerClubId)
-      .sort((a, b) => {
-        const aRuntime = runtimeByClubId[a] ?? createClubRuntimeState(nextSession, a);
-        const bRuntime = runtimeByClubId[b] ?? createClubRuntimeState(nextSession, b);
-        return computeClubVrsScore(bRuntime) - computeClubVrsScore(aRuntime);
-      });
-    const qualifiedIds = sortedCandidateIds
-      .filter((clubId) => clubId !== playerClubId)
-      .filter((clubId) => {
-        const runtime = runtimeByClubId[clubId] ?? createClubRuntimeState(nextSession, clubId);
-        return runtime.qualificationState.eligibleTiers.includes(tournament.tier);
-      });
+      .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+      .map(c => c.id);
+    const entered = new Set<string>();
     const eligibleIds = unique([
       ...qualifiedIds,
-      ...(tournament.tier === 'major' ? sortedCandidateIds : []),
-    ]).slice(0, targetParticipantCount);
+      ...(major ? sortedCandidateIds : tournament.tier === 's-class' ? sortedCandidateIds.filter(id => candidates.some(c => c.clubId === id && (c.tier === 'top' || c.tier === 'pro'))) : []),
+    ]).filter(id => {
+      const family = academyParentId(id) ?? id;
+      if (entered.has(family)) return false;
+      entered.add(family);
+      return true;
+    }).slice(0, targetParticipantCount);
     if (eligibleIds.length < 2) continue;
 
     const eligibleIdSet = new Set(eligibleIds);
@@ -862,9 +972,8 @@ function applyWorldTournamentTick(session: GameSession, tickRound: number, tickT
       (finalMatch ? (finalMatch.winnerClubId === finalMatch.teamAClubId ? finalMatch.teamBClubId : finalMatch.teamAClubId) : undefined);
     if (!instanceChampionClubId || !instanceRunnerUpClubId || !finalMatch?.score) continue;
 
-    const participants = completedInstance.teams.map((team): WorldTournamentParticipant & { strength: number } => {
+    const participants = completedInstance.teams.map((team): WorldTournamentParticipant => {
       const runtime = runtimeByClubId[team.clubId] ?? createClubRuntimeState(nextSession, team.clubId);
-      const rng = makeRng(hashString(`${session.id}:world-tournament:${tournament.id}:${team.clubId}:${tickRound}`));
       const vrsScore = computeClubVrsScore(runtime);
       const power = calculateClubPower(runtime);
       return {
@@ -873,7 +982,6 @@ function applyWorldTournamentTick(session: GameSession, tickRound: number, tickT
         vrsScore,
         power,
         form: runtime.currentForm,
-        strength: power + vrsScore / 25 + runtime.currentForm / 25 + rng() * 4,
       };
     });
     const champion = participants.find((participant) => participant.clubId === instanceChampionClubId);
@@ -882,34 +990,34 @@ function applyWorldTournamentTick(session: GameSession, tickRound: number, tickT
     const darkHorse = champion.seed > Math.ceil(participants.length / 2) ? champion : undefined;
     const upset = champion.seed > runnerUp.seed + 4 ? runnerUp : undefined;
 
+    const mvpId = completedInstance.awards?.winnerMvp?.playerId;
+    const mvp = completedInstance.teamRosters?.[champion.clubId]?.find(p => p.id === mvpId && p.status === 'starter');
+    const placements = new Map(completedInstance.teams.map(team => [team.clubId, team.finalPlacement]));
     for (const participant of participants) {
       const runtime = runtimeByClubId[participant.clubId] ?? createClubRuntimeState(nextSession, participant.clubId);
       const result: 'win' | 'deep-run' | 'early-exit' =
         participant.clubId === champion.clubId ? 'win' :
-        participant.clubId === runnerUp.clubId || participant.seed <= 4 ? 'deep-run' :
+        participant.clubId === runnerUp.clubId || (placements.get(participant.clubId) ?? 99) <= 4 ? 'deep-run' :
         'early-exit';
       const points = worldTournamentResultValue(tournament.tier, result);
       const positive = result !== 'early-exit';
-      runtimeByClubId = {
-        ...runtimeByClubId,
-        [participant.clubId]: withVrsScore({
-          ...runtime,
-          seasonPoints: Math.max(0, runtime.seasonPoints + points),
-          currentForm: clamp(runtime.currentForm + (positive ? 5 : -4), -100, 100),
-          internalChemistry: clamp(runtime.internalChemistry + (positive ? 1 : -1), 0, 100),
-          recentResults: [
-            {
-              round: tickRound,
-              tournamentId: tournament.id,
-              tier: tournament.tier,
-              result,
-              note: `${tournament.displayName} 世界赛程抽象结果`,
-            },
-            ...runtime.recentResults,
-          ].slice(0, 6),
-          updatedRound: tickRound,
-        }),
-      };
+      runtimeByClubId[participant.clubId] = recordTournamentStanding({
+        ...runtime,
+        seasonPoints: Math.max(0, runtime.seasonPoints + points),
+        currentForm: clamp(runtime.currentForm + (positive ? 5 : -4), -100, 100),
+        internalChemistry: clamp(runtime.internalChemistry + (positive ? 1 : -1), 0, 100),
+        recentResults: [
+          {
+            round: tickRound,
+            tournamentId: tournament.id,
+            tier: tournament.tier,
+            result,
+            note: `${tournament.displayName} 世界赛程抽象结果`,
+          },
+          ...runtime.recentResults,
+        ].slice(0, 6),
+        updatedRound: tickRound,
+      }, tournament, result, participant.clubId === champion.clubId ? mvp?.id : undefined);
     }
     const snapshot: WorldTournamentSnapshot = {
       id: snapshotId,
@@ -922,7 +1030,11 @@ function applyWorldTournamentTick(session: GameSession, tickRound: number, tickT
       resultYear: resultDate.year,
       resultWeek: resultDate.week,
       round: tickRound,
-      participants: participants.map(({ strength: _strength, ...participant }) => participant),
+      participants,
+      standout: mvp && {
+        id: mvp.id, name: mvp.name, age: mvp.age, role: mvp.role,
+        clubId: champion.clubId, clubName: runtimeByClubId[champion.clubId]?.displayName ?? getClub(champion.clubId)!.name,
+      },
       championClubId: champion.clubId,
       runnerUpClubId: runnerUp.clubId,
       darkHorseClubId: darkHorse?.clubId,
@@ -932,6 +1044,11 @@ function applyWorldTournamentTick(session: GameSession, tickRound: number, tickT
       loserMvp: completedInstance.awards?.loserMvp,
       createdAt: new Date(0).toISOString(),
     };
+    const results = { ...pool, runtimeByClubId, chronicle, annualRanking, media, reports };
+    ({ chronicle, annualRanking, media, reports } = coverTournament(results, completedInstance, tournament, session.player));
+    if (major && completedInstance.awards) {
+      majorHistory = rememberMajor(majorHistory, tournament.id, resultDate.year, completedInstance.awards);
+    }
     tournamentSnapshots = [snapshot, ...tournamentSnapshots].slice(0, 48);
     processedTickKeysByClubId = {
       ...processedTickKeysByClubId,
@@ -946,6 +1063,11 @@ function applyWorldTournamentTick(session: GameSession, tickRound: number, tickT
       runtimeByClubId,
       processedTickKeysByClubId,
       tournamentSnapshots,
+      majorHistory,
+      chronicle,
+      annualRanking,
+      media,
+      reports,
     },
   };
 }
@@ -983,14 +1105,22 @@ export function assignPendingMatchOpponent(
   session: GameSession,
   pendingMatch: PendingMatch,
 ): { session: GameSession; pendingMatch: PendingMatch } {
-  if (pendingMatch.opponent) return { session, pendingMatch };
+  const draw = session.activeTournamentInstance;
+  const fixture = draw && draw.id === pendingMatch.tournamentInstanceId && draw.format === 'gsl'
+    ? draw.stages[pendingMatch.stageIndex]?.matches.find(m => m.playerMatch && !m.completed) : undefined;
+  const scheduled = fixture && (fixture.teamAClubId === draw?.playerTeamClubId ? fixture.teamBClubId : fixture.teamAClubId);
+  if (fixture) pendingMatch = {
+    ...pendingMatch, groupRound: fixture.groupRound ?? 'knockout',
+    opponent: pendingMatch.opponent?.clubId === scheduled ? pendingMatch.opponent : undefined,
+  };
+  if (pendingMatch.opponent) return { session, pendingMatch: withRivalryNotice(session, pendingMatch) };
   const tournament = getTournamentForPending(pendingMatch);
   if (!tournament) return { session, pendingMatch };
   let nextSession = ensureWorldClubPool(session);
   const instanceOpponent = pendingMatch.tournamentInstanceId === session.activeTournamentInstance?.id
     ? session.activeTournamentInstance?.playerPath?.find((path) => path.stageIndex === pendingMatch.stageIndex)?.opponentClubId
     : undefined;
-  const opponentClubId = instanceOpponent ?? pickOpponentClubId(nextSession, tournament);
+  const opponentClubId = scheduled ?? instanceOpponent ?? pickOpponentClubId(nextSession, tournament);
   if (!opponentClubId) return { session: nextSession, pendingMatch };
   nextSession = activateClubRuntime(nextSession, opponentClubId, 'pending-match-opponent');
   const runtime = nextSession.worldClubs!.runtimeByClubId[opponentClubId]!;
@@ -998,7 +1128,7 @@ export function assignPendingMatchOpponent(
   if (!display) return { session: nextSession, pendingMatch };
   return {
     session: nextSession,
-    pendingMatch: {
+    pendingMatch: withRivalryNotice(nextSession, {
       ...pendingMatch,
       opponent: {
         clubId: opponentClubId,
@@ -1010,8 +1140,14 @@ export function assignPendingMatchOpponent(
         power: calculateClubPower(runtime),
         form: runtime.currentForm,
       },
-    },
+    }),
   };
+}
+
+function withRivalryNotice(session: GameSession, pendingMatch: PendingMatch): PendingMatch {
+  const link = currentRivalry({ activeTournamentInstance: session.activeTournamentInstance, worldClubs: session.worldClubs, player: { ...session.player, pendingMatch } });
+  const rivalry = link ? clashText(link) : undefined;
+  return pendingMatch.rivalry === rivalry ? pendingMatch : { ...pendingMatch, rivalry };
 }
 
 function getTournamentForPending(pendingMatch: PendingMatch): Tournament | undefined {
@@ -1022,12 +1158,8 @@ export function ensureWorldClubPool(session: GameSession): GameSession {
   if (session.worldClubs && session.worldClubsVersion === WORLD_CLUBS_VERSION) return session;
   const currentClubId = session.player.team?.clubId;
   const clubIds = CLUBS.filter((club) => !club.isRival).map((club) => club.id);
-  const rivalClubIds = CLUBS
-    .filter((club) => club.isRival && typeof club.rivalIndex === 'number' && Boolean(session.player.rivals[club.rivalIndex]))
-    .map((club) => club.id);
   const activeClubIds = unique([
     ...(currentClubId ? [currentClubId] : []),
-    ...rivalClubIds,
   ]);
   const relevantClubIds = clubIds
     .filter((id) => id !== currentClubId)
@@ -1055,7 +1187,9 @@ export function ensureWorldClubPool(session: GameSession): GameSession {
 export function activateClubRuntime(session: GameSession, clubId: string, _reason: string): GameSession {
   let nextSession = ensureWorldClubPool(session);
   const pool = nextSession.worldClubs!;
-  const runtime = pool.runtimeByClubId[clubId] ?? createClubRuntimeState(nextSession, clubId);
+  const existing = pool.runtimeByClubId[clubId] ?? createClubRuntimeState(nextSession, clubId);
+  // Avoid drawing trial players for every temporary preview in a bracket sort.
+  const runtime = syncClubTraining(existing.academy ? existing : fillAcademy(existing, session.id, pool.season), session.player);
   const activeClubIds = unique([clubId, ...removeId(pool.activeClubIds, clubId)]);
   const relevantClubIds = removeId(pool.relevantClubIds, clubId);
   const staticClubIds = removeId(pool.staticClubIds, clubId);
@@ -1094,24 +1228,95 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
   const fallenClubIds: string[] = [];
   const promotedClubIds: string[] = [];
   const majorNewFaceClubIds: string[] = [];
+  let teamReplacements = new Map<string, WorldPlayer>();
+  const academyMoves: TransferRecord[] = [];
+  const teams = Object.values(pool.runtimeByClubId);
+  const changes = divisionChanges(teams, session.player.team?.clubId);
+  // A save opened mid-season can predate the counters. Only recover finals
+  // still present in its history. Never assign a winner for an interrupted cup.
+  const legacy = new Map<string, { titles: number; majorTitles: number }>();
+  if (teams.some(c => !c.seasonRecord)) {
+    const finals = new Map<string, string>();
+    for (const event of pool.tournamentSnapshots ?? []) {
+      if (event.resultYear === pool.season) finals.set(event.tournamentId, event.championClubId);
+    }
+    for (const event of session.tournamentHistory ?? []) {
+      if ((event.resultYear ?? event.season) === pool.season && event.championClubId) finals.set(event.tournamentId, event.championClubId);
+    }
+    for (const [id, winner] of finals) {
+      const tournament = getTournament(id);
+      if (!tournament || !countsAsTitle(tournament)) continue;
+      const record = legacy.get(winner) ?? { titles: 0, majorTitles: 0 };
+      record.titles++;
+      if (tournament.tier === 'major') record.majorTitles++;
+      legacy.set(winner, record);
+    }
+  }
+  const clubTable = teams.filter(c => !getClub(c.clubId)?.isRival).map(c => ({
+    clubId: c.clubId, orgId: organizationId(c), name: c.displayName ?? getClub(c.clubId)?.name ?? c.clubId, tier: c.tier,
+    points: c.seasonPoints, vrs: computeClubVrsScore(c), power: calculateClubPower(c),
+    titles: c.seasonRecord?.titles ?? legacy.get(c.clubId)?.titles ?? 0,
+    majorTitles: c.seasonRecord?.majorTitles ?? legacy.get(c.clubId)?.majorTitles ?? 0,
+  })).sort((a, b) => b.vrs - a.vrs);
 
-  for (const [clubId, runtime] of Object.entries(pool.runtimeByClubId)) {
+  const accounts = settleClubBusiness(session, tickRound);
+  const annualRanking = finalizeAnnualRanking(pool, session.id);
+  runtimeByClubId = accounts.runtimeByClubId;
+  const closed = new Set(accounts.closedIds);
+  if (closed.size) {
+    session = { ...session, player: { ...session.player } };
+    if (session.player.team && closed.has(session.player.team.clubId)) {
+      session.player = releaseFromClub(session, '俱乐部解散，合同终止，恢复自由身');
+    }
+    if (session.player.pendingDeparture?.destClubId && closed.has(session.player.pendingDeparture.destClubId)) {
+      session.player.pendingDeparture = undefined;
+    }
+    session.transferRumors = session.transferRumors?.filter(r => !closed.has(r.toClubId) && !closed.has(r.fromClubId));
+  }
+  for (const [clubId, runtime] of Object.entries(accounts.runtimeByClubId)) {
+    if (closed.has(clubId)) continue;
+    const managed = clubId === session.player.team?.clubId;
+    const trained = developClubRoster(syncClubTraining(runtime, session.player), session.id, currentSeason, managed);
+    const { club, replacements } = retireVeterans(trained, session.id, currentSeason);
+    if (managed) teamReplacements = replacements;
+    for (const [index, previous] of runtime.fullRoster.entries()) {
+      const member = club.fullRoster[index];
+      if (!member || member.id === previous.id || member.status !== 'starter' || getClub(clubId)?.isRival) continue;
+      const base = { season: currentSeason, fromClubId: clubId, toClubId: clubId };
+      const name = club.displayName ?? getClub(clubId)?.name ?? clubId;
+      if (!replacements.has(previous.id)) {
+        academyMoves.push({
+          ...base, id: `bench:${currentSeason}:${previous.id}`, playerId: previous.id,
+          type: 'benching', summary: `${name} 的 ${previous.name} 让出首发席位。`,
+        });
+      }
+      academyMoves.push({
+        ...base, id: `academy:${currentSeason}:${member.id}`, playerId: member.id,
+        type: 'prospect-promotion',
+        summary: `${name} 提拔 ${member.age} 岁的 ${member.name}，接替${replacements.has(previous.id) ? '退役的' : ''}${previous.name} 担任 ${member.role}。`,
+      });
+    }
     let next: ClubRuntimeState = {
-      ...runtime,
-      fullRoster: runtime.fullRoster.map((player) => ({
-        ...player,
-        age: player.age + 1,
-      })),
+      ...club,
+      // A club the player left must not reuse its old baseline on a future signing.
+      seasonGoal: clubId === session.player.team?.clubId ? runtime.seasonGoal : undefined,
     };
+    // A slump or a breakout describes a season, not the entire career.
+    next.activeStorylines = next.activeStorylines.filter(flag =>
+      !['fallen-giant', 'dark-horse-run', 'promoted-after-breakout-season'].includes(flag) &&
+      !(flag === 'chemistry-crisis' && next.internalChemistry >= 45 && next.clubTrust >= 40));
     const darkHorse = next.seasonPoints >= 24 && next.currentForm >= 20;
-    const promoted = next.seasonPoints >= 36 && next.currentForm >= 25 && next.tier !== 'top';
-    const fallen = next.seasonPoints <= 6 && next.currentForm <= -35 && next.tier !== 'youth';
+    const ranked = changes && !managed;
+    const promoted = ranked ? changes.up.has(clubId) :
+      next.seasonPoints >= 36 && next.currentForm >= 25 && next.tier !== 'top';
+    const fallen = ranked ? changes.down.has(clubId) :
+      next.seasonPoints <= 6 && next.currentForm <= -35 && next.tier !== 'youth';
 
     if (darkHorse) {
       darkHorseClubIds.push(clubId);
       next = { ...next, activeStorylines: addUnique(next.activeStorylines, 'dark-horse-run') };
     }
-    if (promoted) {
+    if (promoted && (!academyParentId(clubId) || next.tier === 'youth')) {
       const promotedTier = adjacentTier(next.tier, 1);
       const change = createTierChange(next.tier, promotedTier, pool.season, tickRound);
       promotedClubIds.push(clubId);
@@ -1127,7 +1332,7 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
         lastTierChange: change,
       }, change.direction);
     }
-    if (fallen) {
+    if (fallen && (next.tier !== 'semi-pro' || academyParentId(clubId))) {
       const fallenTier = adjacentTier(next.tier, -1);
       const change = createTierChange(next.tier, fallenTier, pool.season, tickRound);
       fallenClubIds.push(clubId);
@@ -1143,8 +1348,18 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
         lastTierChange: change,
       }, change.direction);
     }
-    if (next.qualificationState.majorPathProgress) {
+    if (next.qualificationState.majorPathProgress &&
+        !pool.seasonSummaries?.some(s => s.season >= (next.business?.foundedSeason ?? 1) && s.majorNewFaceClubIds.includes(clubId))) {
       majorNewFaceClubIds.push(clubId);
+    }
+
+    // Promoted clubs used to retain their original academy ranking forever.
+    // Preserve form and results, adjusting only the baseline to the new division.
+    if (next.lastTierChange) {
+      const [min, max] = BASELINE_VRS_RANGE[next.tier];
+      const club = getClub(clubId);
+      const bonus = club && organizationId(next) === clubId ? heritageVrsBonus(club) : 0;
+      next.baselineVrsScore = clamp(next.baselineVrsScore ?? min + bonus, min + bonus, max + bonus);
     }
 
     runtimeByClubId = {
@@ -1153,6 +1368,8 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
         ...next,
         currentForm: clamp(next.currentForm * 0.5, -100, 100),
         seasonPoints: 0,
+        seasonRecord: { events: 0, wins: 0, titles: 0, majorTitles: 0 },
+        qualificationState: { eligibleTiers: eligibleTiersForClub(next.tier), openQualifierTickets: [] },
         recentResults: next.recentResults.slice(0, 3),
         updatedRound: tickRound,
       }),
@@ -1162,6 +1379,7 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
   const summary: ClubSeasonSummary = {
     season: pool.season,
     round: tickRound,
+    clubTable,
     darkHorseClubIds,
     fallenClubIds,
     promotedClubIds,
@@ -1171,28 +1389,76 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
   const stageBeforeSync = session.player.stage;
   let nextPlayer = syncPlayerTeamTierFromRuntime(session.player, runtimeByClubId);
   if (nextPlayer.team) {
-    const teamRuntime = runtimeByClubId[nextPlayer.team.clubId];
+    let nextPlayerTeam = nextPlayer.team;
+    const teamRuntime = runtimeByClubId[nextPlayerTeam.clubId];
     if (teamRuntime) {
+      if (nextPlayer.roster) {
+        const roster = nextPlayer.roster.map((tm) => {
+          const promoted = teamReplacements.get(tm.id);
+          if (promoted) {
+            const replacement = teamRuntime.fullRoster.find((p) => p.id === promoted.id) ?? promoted;
+            return worldPlayerToTeammate(replacement, teamRuntime.internalChemistry);
+          }
+          const member = teamRuntime.fullRoster.find((p) => p.id === tm.id);
+          return member ? { ...tm, stats: rosterSkills(member), growthSpent: member.growthSpent ?? tm.growthSpent } : tm;
+        });
+        nextPlayer = updateTeamRoster(nextPlayer, roster, session.id);
+      }
       let nextTeamRuntime = { ...teamRuntime };
-      if (teamRuntime.seasonGoal) {
+      const goal = [teamRuntime.seasonGoal, nextPlayerTeam.seasonGoal]
+        .find((candidate) => candidate?.season === pool.season);
+      if (goal) {
+        // Include results from the entire recent feed before rollover trims it to three.
+        const recentResults = pool.runtimeByClubId[nextPlayerTeam.clubId]!.recentResults;
         const settlement = settleSeasonGoal(
           { ...session, player: nextPlayer, worldClubs: { ...pool, runtimeByClubId } },
-          teamRuntime,
-          teamRuntime.seasonGoal,
+          { ...teamRuntime, recentResults },
+          goal,
         );
+        summary.playerGoal = {
+          clubId: nextPlayerTeam.clubId,
+          label: seasonGoalLabel(goal),
+          status: settlement.status,
+          progress: settlement.progress,
+        };
         nextTeamRuntime = {
           ...nextTeamRuntime,
-          seasonGoal: {
-            ...teamRuntime.seasonGoal,
-            status: settlement.status,
-          },
           managementPatience: clamp((teamRuntime.managementPatience ?? 60) + settlement.patienceDelta, 0, 100),
           rebuildPressure: clamp((teamRuntime.rebuildPressure ?? 0) + settlement.rebuildPressureDelta, 0, 100),
+          coreStatus: settlement.coreStatus ?? nextTeamRuntime.coreStatus,
         };
+        if (settlement.performanceBonus) {
+          nextPlayer = { ...nextPlayer };
+          const paid = applyMoneyTransaction(nextPlayer, nextPlayer.salaryTracker?.originalMonthlySalary ?? nextPlayerTeam.monthlySalary);
+          recordCash(nextPlayer,'bonus',paid);
+        }
+        if (settlement.fameDelta || settlement.teamTrustDelta || settlement.salaryMultiplier || settlement.coreStatus) {
+          const wageCeiling = TIER_SALARY_RANGE[nextPlayerTeam.tier][1];
+          const raiseSalary = (salary: number) => settlement.salaryMultiplier &&
+            (!nextPlayer.management?.contract || nextPlayer.management.contract.kind === 'standard')
+            ? Math.min(Math.max(salary, wageCeiling), Math.max(1, Math.round(salary * settlement.salaryMultiplier)))
+            : salary;
+          nextPlayerTeam = {
+            ...nextPlayerTeam,
+            monthlySalary: raiseSalary(nextPlayerTeam.monthlySalary),
+            coreStatus: settlement.coreStatus ?? nextPlayerTeam.coreStatus,
+          };
+          const tracker = nextPlayer.salaryTracker;
+          nextPlayer = {
+            ...nextPlayer,
+            fame: clampFame(nextPlayer.fame + Math.min(Math.max(0,70-nextPlayer.fame),settlement.fameDelta ?? 0)),
+            // A temporary bailout pay cut must not erase the raise when normal pay resumes.
+            salaryTracker: tracker?.originalMonthlySalary !== undefined
+              ? { ...tracker, originalMonthlySalary: raiseSalary(tracker.originalMonthlySalary) }
+              : tracker,
+            teamTrust: clamp(nextPlayer.teamTrust + (settlement.teamTrustDelta ?? 0), 0, 100),
+            team: nextPlayerTeam,
+          };
+        }
       }
       const nextGoal = generateSeasonGoal(
         { ...session, player: { ...nextPlayer, year: currentSeason }, worldClubs: { ...pool, runtimeByClubId } },
-        nextPlayer.team.clubId,
+        nextPlayerTeam.clubId,
         currentSeason,
       );
       nextTeamRuntime = {
@@ -1203,22 +1469,33 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
       };
       runtimeByClubId = {
         ...runtimeByClubId,
-        [nextPlayer.team.clubId]: withVrsScore(nextTeamRuntime),
+        [nextPlayerTeam.clubId]: withVrsScore(nextTeamRuntime),
+      };
+      nextPlayerTeam = {
+        ...nextPlayerTeam,
+        seasonGoal: nextGoal,
+        managementPatience: nextTeamRuntime.managementPatience,
+        rebuildPressure: nextTeamRuntime.rebuildPressure,
+        coreStatus: nextTeamRuntime.coreStatus,
       };
       nextPlayer = {
         ...nextPlayer,
-        team: {
-          ...nextPlayer.team,
-          seasonGoal: nextGoal,
-          managementPatience: nextTeamRuntime.managementPatience,
-          rebuildPressure: nextTeamRuntime.rebuildPressure,
-          coreStatus: nextTeamRuntime.coreStatus,
-        },
+        team: nextPlayerTeam,
       };
     }
   }
   const syncedStage = nextPlayer.stage;
   const newsItems = [...(session.weeklyNews ?? [])];
+  for (const [id, replacement] of teamReplacements) {
+    const veteran = session.player.roster?.find((tm) => tm.id === id);
+    if (!veteran) continue;
+    newsItems.push(buildStageNewsItem(
+      `teammate-retired:${currentSeason}:${id}`,
+      `${veteran.name} 宣布退役`,
+      `${veteran.name} 结束了职业生涯。教练组提拔了 ${replacement.age} 岁的 ${replacement.name} 接替 ${replacement.role} 位置。`,
+      nextPlayer,
+    ));
+  }
   const stageSyncNews = syncedStage !== stageBeforeSync && stageIndex(syncedStage) > stageIndex(stageBeforeSync)
     ? buildStageNewsItem(
       `stage-floor-sync:${pool.season}:${tickRound}:${syncedStage}`,
@@ -1243,6 +1520,8 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
     nextPlayer = {
       ...nextPlayer,
       stage: pressureEvaluation.demotionTo,
+      promotionPending: null,
+      promotionCooldown: Math.max(nextPlayer.promotionCooldown ?? 0, tickRound + PROMOTION_RETRY_ROUNDS),
       stagePressure: {
         level: 'none',
         season: currentSeason,
@@ -1279,41 +1558,100 @@ function rolloverWorldClubSeason(session: GameSession, tickRound: number): GameS
     worldClubs: {
       ...pool,
       season: currentSeason,
+      annualRanking,
+      league: accounts.league,
       runtimeByClubId,
-      seasonSummaries: [summary, ...(pool.seasonSummaries ?? [])].slice(0, 4),
+      seasonSummaries: [summary, ...(pool.seasonSummaries ?? [])].slice(0, 24),
     },
   };
-  return runTransferWindow(settledSession, currentSeason);
+  let afterWindow = runTransferWindow(settledSession, currentSeason, pool);
+  if (academyMoves.length) {
+    const transfers = afterWindow.transferHistory ?? [];
+    afterWindow.transferHistory = [
+      ...transfers.filter(t => t.season === currentSeason), ...academyMoves,
+      ...transfers.filter(t => t.season !== currentSeason),
+    ].slice(0, TRANSFER_HISTORY_LIMIT);
+  }
+  afterWindow = settlePlayerMarket(afterWindow, pool, currentSeason, accounts.released);
+  afterWindow.worldClubs = marketRivalries(afterWindow.worldClubs!);
+  const list = annualRanking?.history[0];
+  if (list?.season === pool.season) afterWindow = publishAnnualRanking(afterWindow, list);
+  const clubs = Object.values(afterWindow.worldClubs!.runtimeByClubId);
+  const candidates = clubs.filter(club => !getClub(club.clubId)?.isRival).flatMap(club => club.academy ?? []);
+  const prospect = [...candidates].sort((a, b) => scoutScore(b, currentSeason, nextPlayer) - scoutScore(a, currentSeason, nextPlayer))[0];
+  const club = prospect && resolveClubDisplayInfo(afterWindow, prospect.clubId);
+  if (!prospect || !club) return publishClubBulletins(afterWindow, accounts.bulletins);
+  const report = buildStageNewsItem(
+    `academy-scout:${currentSeason}:${prospect.id}`,
+    `球探报告 · ${club.name}`,
+    `${prospect.name}，${prospect.age} 岁，${prospect.role}。${prospect.scoutingNote}`,
+    nextPlayer,
+  );
+  return publishClubBulletins({ ...afterWindow, weeklyNews: [...(afterWindow.weeklyNews ?? []), report] }, accounts.bulletins);
 }
 
-export function tickWorldClubRuntimes(
+// Finish the saved week's social feed and any binding commitments before
+// retiring legacy opponent slots. Never simulate those placeholders again.
+function retireLegacySlots(session: GameSession): GameSession {
+  const pool = session.worldClubs;
+  if (!pool) return session;
+  const legacy = (id: string) => id.startsWith('club-rival-');
+  const lists = [pool.activeClubIds, pool.relevantClubIds, pool.staticClubIds];
+  if (!lists.some(ids => ids.some(legacy))) return session;
+  const keep = new Set([session.player.team?.clubId, session.player.pendingOffer?.clubId,
+    session.player.pendingApplication?.clubId, session.player.pendingMatch?.opponent?.clubId,
+    ...(session.activeTournamentInstance?.teams.map(t => t.clubId) ?? [])]);
+  const obsolete = new Set(lists.flat().filter(id => legacy(id) && !keep.has(id)));
+  if (!obsolete.size) return session;
+  const runtimeByClubId = { ...pool.runtimeByClubId };
+  const processedTickKeysByClubId = { ...pool.processedTickKeysByClubId };
+  for (const id of obsolete) {
+    delete runtimeByClubId[id];
+    delete processedTickKeysByClubId[id];
+  }
+  const registered = (id: string) => !obsolete.has(id);
+  const worldClubs = { ...pool, runtimeByClubId, processedTickKeysByClubId,
+    activeClubIds: pool.activeClubIds.filter(registered), relevantClubIds: pool.relevantClubIds.filter(registered),
+    staticClubIds: pool.staticClubIds.filter(registered) };
+  return { ...session, worldClubs, player: { ...session.player, rivals: rivalsFor(worldClubs,session.player) } };
+}
+
+export function tickWorldClubRuntimes(session: GameSession, tickRound: number, tickType = 'round'): GameSession {
+  const settled = tickType === 'round' ? settlePendingPlayoffs(session,tickRound) : session;
+  const advanced = advanceLeague(retireLegacySlots(settled), tickRound, tickType);
+  const world = tickType === 'round' ? tickRankingDiscussion(tickLeagueMedia(advanced)) : advanced;
+  if (!world.worldClubs?.chronicle) return world;
+  return { ...world, player: { ...world.player, rivals: rivalsFor(world.worldClubs,world.player) } };
+}
+
+function advanceLeague(
   session: GameSession,
   tickRound: number,
   tickType = 'round',
 ): GameSession {
   let nextSession = ensureWorldClubPool(session);
   nextSession = rolloverWorldClubSeason(nextSession, tickRound);
+  const press = previewClubBusiness(nextSession, tickRound);
+  if (press.league !== nextSession.worldClubs!.league) {
+    nextSession = { ...nextSession, worldClubs: { ...nextSession.worldClubs!, league: press.league } };
+  }
+  nextSession = publishClubBulletins(nextSession, press.bulletins);
   if (tickType === 'round' && tickRound % 4 !== 0) {
     return applyWorldTournamentTick(nextSession, tickRound, tickType);
   }
   const pool = nextSession.worldClubs!;
-  const tickIds = unique([...pool.activeClubIds, ...pool.relevantClubIds]).slice(0, 32);
-  let runtimeByClubId = { ...pool.runtimeByClubId };
-  let processedTickKeysByClubId = { ...pool.processedTickKeysByClubId };
-
+  const tickIds = unique([...pool.activeClubIds, ...pool.relevantClubIds, ...pool.staticClubIds])
+    .filter(id => getClub(id)).sort();
+  const runtimeByClubId = { ...pool.runtimeByClubId };
+  const processedTickKeysByClubId = { ...pool.processedTickKeysByClubId };
+  const tickKey = `${tickType}:${tickRound}`;
   for (const clubId of tickIds) {
-    const tickKey = `${tickType}:${tickRound}`;
     const processed = processedTickKeysByClubId[clubId] ?? [];
     if (processed.includes(tickKey)) continue;
     const runtime = runtimeByClubId[clubId] ?? createClubRuntimeState(nextSession, clubId);
-    runtimeByClubId = {
-      ...runtimeByClubId,
-      [clubId]: tickRuntime(nextSession, runtime, tickRound, tickType),
-    };
-    processedTickKeysByClubId = {
-      ...processedTickKeysByClubId,
-      [clubId]: [...processed, tickKey].slice(-16),
-    };
+    const ready = runtime.academy ? runtime : fillAcademy(runtime, nextSession.id, pool.season);
+    runtimeByClubId[clubId] = tickRuntime(nextSession, ready, tickRound, tickType);
+    processedTickKeysByClubId[clubId] = [...processed, tickKey].slice(-16);
   }
 
   const tickedSession = {
@@ -1344,6 +1682,15 @@ export function recordWorldTournamentResult(
     const pool = nextSession.worldClubs!;
     const runtime = pool.runtimeByClubId[playerClubId]!;
     const result = playerWon ? (isFinalStage ? 'win' : 'deep-run') : 'early-exit';
+    const goal = runtime.seasonGoal ?? nextSession.player.team?.seasonGoal;
+    const credited = playerWon && goal?.type === 'develop-rookie'
+      ? {
+          ...runtime,
+          fullRoster: runtime.fullRoster.map((player) => player.status === 'starter' && isRookie(player)
+            ? { ...player, reputation: clamp((player.reputation ?? 0) + 1, 0, 100) }
+            : player),
+        }
+      : runtime;
     nextSession = {
       ...nextSession,
       worldClubs: {
@@ -1351,7 +1698,7 @@ export function recordWorldTournamentResult(
         runtimeByClubId: {
           ...pool.runtimeByClubId,
           [playerClubId]: applyRuntimeResult(
-            runtime,
+            credited,
             tournament,
             result,
             round,

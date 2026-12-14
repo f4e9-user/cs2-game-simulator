@@ -1,5 +1,6 @@
 'use client';
 
+import { calendarYear, shortDate, PLANS_PER_YEAR } from '../../../shared/calendar';
 import { useState } from 'react';
 import type { CareerInsight } from '@/lib/types';
 
@@ -19,6 +20,54 @@ function priorityLabel(priority: CareerInsight['recommendations'][number]['prior
   return '低';
 }
 
+function seasonGoalStatusLabel(status: NonNullable<CareerInsight['seasonGoal']>['status']): string {
+  if (status === 'exceeded') return '超额完成';
+  if (status === 'completed') return '已完成';
+  if (status === 'partial') return '部分完成';
+  if (status === 'failed') return '未达成';
+  return '进行中';
+}
+
+function seasonGoalCardClass(goal: NonNullable<CareerInsight['seasonGoal']>): string {
+  if (goal.tone === 'critical' || goal.status === 'failed') return 'career-insight-card risk-danger';
+  if (goal.tone === 'warning' || goal.status === 'partial') return 'career-insight-card risk-warning';
+  if (goal.tone === 'encouraging' || goal.status === 'completed' || goal.status === 'exceeded') {
+    return 'career-insight-card completed';
+  }
+  return 'career-insight-card';
+}
+
+function seasonGoalProgressText(progress: number): string {
+  return `完成度 ${Math.round(Math.max(0, progress) * 100)}%`;
+}
+
+export function SeasonGoalCard({ goal }: { goal: CareerInsight['seasonGoal'] }) {
+  if (!goal) return null;
+  const previous = goal.previous;
+  return (
+    <section className="profile-card">
+      <div className="profile-card-head">
+        <span className="profile-card-title">赛季目标</span>
+        <span className="profile-card-subtitle">{goal.weeksLeftInSeason === 0 ? '最后一周' : `还剩 ${goal.weeksLeftInSeason} 周`}</span>
+      </div>
+      <div className={seasonGoalCardClass(goal)}>
+        <div className="career-insight-row-title">
+          <span>{goal.headline}</span>
+          <span>{seasonGoalStatusLabel(goal.status)}</span>
+        </div>
+        <div className="career-insight-text">{seasonGoalProgressText(goal.progress)} · 赛季末结算</div>
+        {goal.progressDetail && <div className="career-insight-text">{goal.progressDetail}</div>}
+        <div className="career-insight-hint">管理层耐心 {goal.managementPatience} · 重建压力 {goal.rebuildPressure}</div>
+      </div>
+      {previous && (
+        <div className="profile-hint">
+          {calendarYear(previous.season)} 年 · {previous.label} · {seasonGoalStatusLabel(previous.status)}（{seasonGoalProgressText(previous.progress)}）
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function CareerInsightPanel({ insight }: Props) {
   const [onboardingHidden, setOnboardingHidden] = useState(false);
   if (!insight) return null;
@@ -28,6 +77,7 @@ export function CareerInsightPanel({ insight }: Props) {
   const visibleOpportunities = insight?.opportunities?.slice(0, 12) ?? [];
   const mainMilestone = insight?.milestones?.[0];
   const stagePressure = insight?.stagePressure;
+  const seasonGoal = insight?.seasonGoal;
   const playerExplanations = insight?.explanations?.filter((item) => item.visibility === 'player').slice(0, 2) ?? [];
   const showOnboarding = insight?.onboarding && !onboardingHidden && insight.onboarding.mode !== 'hidden';
 
@@ -78,6 +128,8 @@ export function CareerInsightPanel({ insight }: Props) {
           </ul>
         </div>
       )}
+
+      <SeasonGoalCard goal={seasonGoal} />
 
       {mainMilestone && (
         <div className="career-insight-block">
@@ -151,19 +203,19 @@ export function CareerInsightPanel({ insight }: Props) {
       )}
 
       <div className="career-insight-block">
-        <div className="career-insight-block-title">未来 12 周晋级赛程</div>
+        <div className="career-insight-block-title">近期晋级赛程</div>
         {visibleOpportunities.length > 0 ? (
           <div className="career-opportunity-list">
             {visibleOpportunities.map((opportunity) => (
               <div key={opportunity.id} className="career-opportunity-row">
-                <span className="career-opportunity-week">第 {opportunity.week} 周</span>
+                <span className="career-opportunity-week">{shortDate(opportunity.year ?? Math.floor(insight.generatedAtRound / PLANS_PER_YEAR) + 1, opportunity.week, opportunity.day)}</span>
                 <span className="career-opportunity-tier">{opportunity.tier}</span>
                 <span className="career-opportunity-name">{opportunity.name}</span>
                 <span
                   className="career-opportunity-tier"
                   title={opportunity.status}
                 >
-                  {opportunity.available === false ? '无法报名' : '可报名'}
+                  {opportunity.available === false ? '无法报名' : opportunity.status ?? '可报名'}
                 </span>
               </div>
             ))}

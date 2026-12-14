@@ -1,3 +1,4 @@
+import { PLANS_PER_YEAR, seasonStart } from '../../../shared/calendar.js';
 import type { Stage, StatKey, Stats } from '../types.js';
 
 export const STAT_KEYS: StatKey[] = [
@@ -39,7 +40,7 @@ export const STAGE_ORDER: Stage[] = [
 export const STAGE_LABELS: Record<Stage, string> = {
   rookie: '路人新人',
   youth: '青训',
-  second: '二线',
+  second: '半职业',
   pro: '职业',
   retired: '退役',
 };
@@ -58,7 +59,8 @@ export const OPENING_STAT_INVEST_MAX = 8;
 export const PER_STAT_MAX = 12;
 export const STAT_MIN = 0;
 export const STAT_MAX = 20;
-export const MONEY_MAX = 999;
+// Funds are in K. Leave room for 12 seasons of monthly pro salaries and bonuses.
+export { MONEY_MAX } from '../../../shared/currency.js';
 export const ACTION_POINT_MAX = 100;
 
 // ── 成长系统 ──────────────────────────────────────────────────
@@ -158,11 +160,11 @@ export const STRESS_GRACE_ROUNDS = 3;
 
 // 心态对每回合压力的被动影响（基于 0-20 心态值）
 export function passiveStressFromMentality(mentality: number): number {
-  if (mentality >= 14) return -8;
-  if (mentality >= 10) return -5;
+  if (mentality >= 14) return -4;
+  if (mentality >= 10) return -3;
   if (mentality >= 6) return -2;
-  if (mentality <= 2) return 8;
-  if (mentality <= 4) return 4;
+  if (mentality <= 2) return 5;
+  if (mentality <= 4) return 2;
   return 0;
 }
 
@@ -214,8 +216,10 @@ export const CONSTITUTION_COLLAPSE = -2;
 export const INJURY_REST_ROUNDS = 2;
 
 // ── 游戏周期 ──────────────────────────────────────────────────
-export const MAX_ROUNDS = 576; // 12年 × 48周，约16岁入行到28岁退役
-export const WEEKS_PER_YEAR = 48;
+export const MAX_ROUNDS = 576; // Preserve the original action budget for saves without development.
+export const careerRounds = (player?: Pick<import('../types.js').Player, 'development' | 'legacySeasons'>) =>
+  player?.development ? seasonStart(player.development.lastSeason + 1, player) : MAX_ROUNDS;
+export const WEEKS_PER_YEAR = PLANS_PER_YEAR;
 
 // ── 名气阈值 ──────────────────────────────────────────────────
 export const LEGEND_FAME_THRESHOLD = 70;

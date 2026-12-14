@@ -1,5 +1,6 @@
 'use client';
 
+import { roundDate } from '../../../shared/calendar';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useGameStore } from '@/store/gameStore';
@@ -12,6 +13,7 @@ interface Props {
   player: Player;
   onPlayerUpdate: (p: Player) => void;
   enabled?: boolean;
+  onBusy?: (busy: boolean) => void;
 }
 
 const BANK_LOAN_TERMS = [
@@ -23,7 +25,7 @@ const BANK_LOAN_TERMS = [
 type LoanSource = 'bank' | 'friend';
 const SOURCE_LABELS: Record<LoanSource, string> = { bank: '银行贷款', friend: '朋友借款' };
 
-export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }: Props) {
+export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true, onBusy }: Props) {
   const apiToken = useGameStore((s) => s.apiToken);
   const [busySource, setBusySource] = useState<LoanSource | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +50,7 @@ export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }:
 
   const handleBorrow = async (source: LoanSource) => {
     if (busySource || restriction || loans.some((loan) => (loan.source ?? 'bank') === source && !loan.paid && !loan.defaulted)) return;
+    onBusy?.(true);
     setBusySource(source);
     setError(null);
     setNotice(null);
@@ -56,11 +59,12 @@ export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }:
         ? await api.takeFriendLoan(sessionId, friendAmount, apiToken ?? undefined)
         : await api.takeLoan(sessionId, bankAmount, bankDuration, apiToken ?? undefined);
       onPlayerUpdate(res.player);
-      setNotice(`${SOURCE_LABELS[source]}申请成功，到期回合结算时自动还款。`);
+      setNotice(`${SOURCE_LABELS[source]}申请成功，到期日自动还款。`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusySource(null);
+      onBusy?.(false);
     }
   };
 
@@ -70,13 +74,13 @@ export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }:
         <span>信用值</span>
         <strong>{creditScore} / 100</strong>
       </div>
-      <div className={styles.hint}>银行与朋友可各有一笔未结清借款，到期回合结算时自动扣款。</div>
+      <div className={styles.hint}>银行与朋友可各有一笔未结清借款，到期日自动扣款。</div>
       {restriction && <div className={styles.warning}>{restriction}</div>}
       {notice && <div className={styles.notice} role="status">{notice}</div>}
       {error && <div className={styles.warning} role="alert">{error}</div>}
       {crisis && (
         <div className={styles.warning}>
-          家人手术费：第 {crisis.deadlineRound} 回合前需准备 {formatMoney(crisis.amountNeeded)}，余额足够时在回合结算中自动扣除。
+          请在 {roundDate(crisis.deadlineRound, true, player)} 前备好家人手术费 {formatMoney(crisis.amountNeeded)}。到期日自动扣款。
         </div>
       )}
 
@@ -91,7 +95,7 @@ export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }:
               {activeLoan && <span className="badge">待还款</span>}
             </div>
             {activeLoan ? (
-              <LoanDetails loan={activeLoan} currentRound={player.round} />
+              <LoanDetails loan={activeLoan} player={player} />
             ) : (
               <>
                 {lastClosedLoan && (
@@ -101,7 +105,7 @@ export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }:
                   </div>
                 )}
                 <div className={styles.hint}>
-                  {isFriend ? '10K–30K · 无利息 · 8 回合后还款' : '20K–100K · 期限越长利率越高'}
+                  {isFriend ? '¥1万–¥3万 · 无利息 · 8 周后还款' : '¥2万–¥10万 · 期限越长利率越高'}
                 </div>
                 <label className={styles.amount}>
                   <span>{SOURCE_LABELS[source]}金额</span>
@@ -128,14 +132,14 @@ export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }:
                         disabled={!!busySource || !!restriction}
                         onClick={() => setBankDuration(term.rounds)}
                       >
-                        {term.rounds}回合 · {Math.round(term.interestRate * 100)}%
+                        {term.rounds} 周 · {Math.round(term.interestRate * 100)}%
                       </button>
                     ))}
                   </div>
                 )}
                 <div className={styles.hint}>
-                  到期需还 {formatMoney(isFriend ? friendAmount : Math.floor(bankAmount * (1 + selectedBankTerm.interestRate)))}
-                  {isFriend ? '（无利息）' : `（${bankDuration} 回合）`}
+                  {roundDate(player.round + (isFriend ? 8 : bankDuration), true, player)} 需还 {formatMoney(isFriend ? friendAmount : Math.floor(bankAmount * (1 + selectedBankTerm.interestRate)))}
+                  {isFriend ? '（无利息）' : `（${bankDuration} 周）`}
                 </div>
                 <button
                   type="button"
@@ -151,7 +155,7 @@ export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }:
             <div className={styles.hint}>
               {isFriend
                 ? '到期余额不足会违约，信用值 -15，关系受损。'
-                : '到期余额不足会违约，信用值 -20、名气 -10，并禁止转会 12 回合。'}
+                : '到期余额不足会违约，信用值 -20、声望 -10，并禁止转会 12 周。'}
             </div>
           </section>
         );
@@ -160,19 +164,19 @@ export function LoanPanel({ sessionId, player, onPlayerUpdate, enabled = true }:
   );
 }
 
-function LoanDetails({ loan, currentRound }: { loan: Loan; currentRound: number }) {
+function LoanDetails({ loan, player }: { loan: Loan; player: Player }) {
   const totalDue = Math.floor(loan.remainingPrincipal * (1 + loan.interestRate));
   return (
     <div className={styles.details}>
       <div className={styles.row}><span>剩余本金</span><strong>{formatMoney(loan.remainingPrincipal)}</strong></div>
       <div className={styles.row}><span>利息</span><span>{loan.interestRate === 0 ? '无利息' : `${Math.round(loan.interestRate * 100)}%`}</span></div>
-      <div className={styles.row}><span>期限</span><span>{loan.durationRounds ?? loan.dueRound - loan.issuedRound} 回合</span></div>
+      <div className={styles.row}><span>期限</span><span>{loan.durationRounds ?? loan.dueRound - loan.issuedRound} 周</span></div>
       <div className={styles.row}><span>到期需还</span><strong>{formatMoney(totalDue)}</strong></div>
       <div className={styles.row}>
-        <span>到期回合</span>
-        <span>第 {loan.dueRound} 回合（{loan.dueRound <= currentRound ? '已到期' : `剩余 ${loan.dueRound - currentRound} 回合`}）</span>
+        <span>到期日</span>
+        <span>{roundDate(loan.dueRound, true, player)}{loan.dueRound <= player.round && '（已到期）'}</span>
       </div>
-      <div className={styles.hint}>到期回合结算时自动偿还。</div>
+      <div className={styles.hint}>到期日自动偿还。</div>
     </div>
   );
 }

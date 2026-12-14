@@ -4,6 +4,7 @@ import type { TournamentSeriesContext } from '../tournamentSeries.js';
 import type { PendingMatch, Player } from '../../types.js';
 import { getTournament } from '../../data/tournaments.js';
 import { createTournamentInstance, drawTournamentInstance, lockTournamentInstance } from '../tournamentInstance.js';
+import { computeClubVrsScore } from '../worldClubs.js';
 
 function player(): Player {
   return {
@@ -244,6 +245,7 @@ describe('tournament series', () => {
       result: 'win',
     });
     expect(playerRuntime?.seasonPoints).toBeGreaterThan(0);
+    expect(playerRuntime?.vrsScore).toBe(computeClubVrsScore(playerRuntime!));
     const runnerUpClubId = final.session.tournamentHistory?.[0]?.runnerUpClubId;
     if (!runnerUpClubId) throw new Error('missing runner-up');
     const runnerUpRuntime = final.session.worldClubs?.runtimeByClubId[runnerUpClubId];
@@ -252,6 +254,7 @@ describe('tournament series', () => {
       result: 'deep-run',
     });
     expect(runnerUpRuntime?.seasonPoints).toBeGreaterThan(0);
+    expect(runnerUpRuntime?.vrsScore).toBe(computeClubVrsScore(runnerUpRuntime!));
   });
 
   it('inserts a halftime break between maps that recovers fatigue without advancing the round', () => {
@@ -403,6 +406,18 @@ describe('tournament series', () => {
 
     expect(missingBlast.session.ending).not.toBe('legend');
     expect(grandSlam.session.ending).toBe('legend');
+  });
+
+  it('does not award the sweep bonus to the team that lost both maps', () => {
+    const maps = ['Mirage','Nuke'].map((mapName, i) => ({
+      mapName, mapNumber:i+1, won:false, teamScore:10, enemyScore:13, kills:16, deaths:18,
+      assists:6, headshotRate:0.39, rating:1.0,
+    }));
+    const result = aggregateSeriesMatchResult(player(), {
+      tournamentId:'y1-b-01', stageIndex:1, seriesType:'bo3', mapPool:['Mirage','Nuke','Ancient'],
+      maps, playerMapWins:0, opponentMapWins:2,
+    });
+    expect(result.rating).toBe(0.98);
   });
 
   it('rejects a tied series because overtime should prevent that state', () => {

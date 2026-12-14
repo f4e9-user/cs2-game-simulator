@@ -31,6 +31,7 @@ export const TRAITS: Trait[] = [
       '14:15，残局 1v3。观众席在吼，队友屏住呼吸，他的手稳得像刚开局。压力对他来说不是负担——是燃料。赢下这种局后他只是站起来喝了口水。',
     modifiers: { mentality: 2 },
     tags: ['clutch', 'steady'],
+    conflictsWith: ['fragile-star', 'hothead'],
   },
   {
     id: 'grinder',
@@ -39,6 +40,7 @@ export const TRAITS: Trait[] = [
       '训练服第一个在线，最后一个离线。每天 500 个 bot 击杀是底线，不是目标。别人问他秘诀，他说"再练一会儿"。身体偶尔抗议，但他从不回应。',
     modifiers: { agility: 1, mentality: 1, constitution: -1 },
     tags: ['grinder', 'steady'],
+    conflictsWith: ['procrastinator'],
   },
   {
     id: 'streamer-charm',
@@ -55,6 +57,7 @@ export const TRAITS: Trait[] = [
       '他不在乎 MVP。他记得队友每个位置的偏好，知道谁需要鼓励、谁需要被骂醒。拉枪线、丢道具、报残血——这些不会上集锦的事，他做了一万遍。',
     modifiers: { mentality: 1, intelligence: 1 },
     tags: ['support', 'steady'],
+    conflictsWith: ['ranked-warrior', 'arrogant'],
   },
   {
     id: 'awper-instinct',
@@ -85,7 +88,7 @@ export const TRAITS: Trait[] = [
   },
   {
     id: 'middle-class-family',
-    name: '中产家庭',
+    name: '工薪家庭',
     description:
       '家里不算大富大贵，但愿意给他一台稳定的电脑和一段试错时间。追梦仍然有成本，只是第一步不用从筹网费开始。',
     modifiers: { mentality: -1, constitution: -1 },
@@ -206,6 +209,7 @@ export const TRAITS: Trait[] = [
       '篮球、足球、游泳——在摸到鼠标之前，他已经把身体练成了铁板。别人在抱怨手腕酸、腰疼、颈椎不适的时候，他刚打完 12 小时天梯又去跑了 5 公里。伤病名单上永远不会出现他的名字。',
     modifiers: { constitution: 3 },
     tags: ['athletic', 'steady'],
+    conflictsWith: ['glass-wrist'],
   },
   {
     id: 'night-owl',
@@ -214,6 +218,42 @@ export const TRAITS: Trait[] = [
       '下午三点的训练赛他困得像梦游。但一到凌晨，他的瞳孔开始发光。深夜服务器上只剩下他一个人，准星却比白天任何时候都稳。他知道这不健康，但凌晨三点是他的时区。',
     modifiers: { agility: 1, constitution: -2, mentality: 1 },
     tags: ['grinder', 'obsessed'],
+  },
+  {
+    id: 'bilingual-link',
+    name: '双语报点员',
+    description: '队里有人听不懂战术时，你能把一大段话压成几个人人都懂的词。陌生队友也愿意听你协调。',
+    modifiers: { intelligence: 1, mentality: 1 },
+    tags: ['support', 'tactical'],
+  },
+  {
+    id: 'replay-notebook',
+    name: '复盘笔记本',
+    description: '输掉的回合，你会记下当时看见了什么、漏掉了什么。再碰上相同的局面，你比队友更早认出来。',
+    modifiers: { intelligence: 2 },
+    tags: ['tactical', 'grinder'],
+    conflictsWith: ['arrogant', 'procrastinator'],
+  },
+  {
+    id: 'band-rhythm',
+    name: '乐团节拍',
+    description: '从前要跟上指挥的拍子，现在要跟上队友的脚步。两个人一起出手的时机，你总能把握得很准。',
+    modifiers: { agility: 1, mentality: 1 },
+    tags: ['mechanical', 'support'],
+  },
+  {
+    id: 'community-host',
+    name: '民间赛事主理人',
+    description: '从凑齐参赛队到处理临时退赛，你习惯了在乱局里分派任务。忙着张罗别人的比赛，自己的练习倒落下一些。',
+    modifiers: { intelligence: 1, mentality: 1, agility: -1 },
+    tags: ['igl', 'media'],
+  },
+  {
+    id: 'travel-fund',
+    name: '路费小金库',
+    description: '每次出门比赛，你都会先算好来回路费。靠自己攒下的那笔钱，让你更能沉住气，也更懂得和人谈条件。',
+    modifiers: { mentality: 1 },
+    tags: ['streetwise', 'steady'],
   },
 ];
 

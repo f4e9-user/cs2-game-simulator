@@ -1,5 +1,7 @@
 import { DEFAULT_BACKGROUND_ID, getBackground } from '../data/backgrounds.js';
 import { TRAITS, getTrait } from '../data/traits.js';
+import type { LifeStory } from '../../../shared/lifeStory.js';
+import { childhoodTraitMatch } from '../../../shared/traitOrigins.js';
 import type { Player, StatDelta, StatKey, Stats, TeammateRole, Trait } from '../types.js';
 import {
   ALLOCATABLE_STAT_KEYS,
@@ -13,7 +15,6 @@ import {
 } from './constants.js';
 import { clampFatigue, clampStress } from './utils.js';
 import { clampStats } from './resolver.js';
-import { generateRivals } from '../data/rivals.js';
 
 const OPENING_OVERFLOW_TAG_BY_STAT: Partial<Record<Exclude<StatKey, 'money' | 'experience'>, string>> = {
   mentality: 'opening-mental-scar',
@@ -34,6 +35,7 @@ const TRAIT_OPENING_STAT_KEYS: StatKey[] = [...CORE_STAT_KEYS, 'experience'];
 export interface InitInput {
   name: string;
   traitIds: string[];
+  story?: LifeStory;
   backgroundId: string;
   originRegion?: string;
   age?: number;
@@ -102,15 +104,18 @@ function applyOpeningOverflowPenalties(
   };
 }
 
-export function rollRandomTraits(count = 3): Trait[] {
-  const pool = [...TRAITS];
+export function rollRandomTraits(count = 3, story?: LifeStory, random = Math.random): Trait[] {
+  let pool = TRAITS.map(trait => ({ trait, match: childhoodTraitMatch(trait.id, story) }))
+    .filter(({ match }) => match.eligible);
   const out: Trait[] = [];
   while (out.length < count && pool.length > 0) {
-    const idx = Math.floor(Math.random() * pool.length);
-    const candidate = pool[idx]!;
-    pool.splice(idx, 1);
-    if (traitSelectionConflict([...out, candidate])) continue;
-    out.push(candidate);
+    // One direct childhood link, then two chances per linked trait versus
+    // one per neutral trait. Removing conflicts keeps rerolls bounded.
+    const linked = pool.filter(({ match }) => match.origin);
+    const tickets = !out.length && linked.length ? linked : [...pool, ...linked];
+    const { trait } = tickets[Math.min(tickets.length - 1, Math.floor(random() * tickets.length))]!;
+    out.push(trait);
+    pool = pool.filter(({ trait: next }) => next !== trait && !traitSelectionConflict([trait, next]));
   }
   return out;
 }
@@ -190,6 +195,9 @@ export function initPlayer(input: InitInput): Player {
   const traits = input.traitIds.map((id) => {
     const t = getTrait(id);
     if (!t) throw new Error(`unknown trait: ${id}`);
+    if (!childhoodTraitMatch(id, input.story).eligible) {
+      throw new Error(`「${t.name}」与家庭或童年经历不符，请重新抽取特质`);
+    }
     return t;
   });
   if (traits.length !== 3) throw new Error('must choose exactly 3 traits');
@@ -231,6 +239,7 @@ export function initPlayer(input: InitInput): Player {
     stressMaxRounds: 0,
     year: 1,
     week: 1,
+    day: 1,
     pendingMatch: null,
     housing: {
       tier: 'shared-housing',
@@ -271,7 +280,7 @@ export function initPlayer(input: InitInput): Player {
     consecutiveLosses: 0,
     everHadTeam: false,
     contractRenewals: 0,
-    rivals: generateRivals(4),
+    rivals: [],
     tournamentParticipations: 0,
     tournamentChampionships: 0,
     tierParticipations: {},

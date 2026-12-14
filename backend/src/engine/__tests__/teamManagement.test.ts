@@ -73,6 +73,58 @@ function player(): Player {
 }
 
 describe('team management actions', () => {
+  it.each(['team-politics-hard-choice', 'team-politics-ordinary-stand', 'team-politics-private-pressure'])(
+    'requires two different teammates before picking %s, even with stale conflict tags',
+    (id) => {
+      const dual = { ...teammate('dual', 'IGL'), name: '吴Wave', visibleIdentity: 'star' as const };
+      const base = {
+        ...player(), teamTrust: 35, roster: [dual, teammate('other', 'Support')],
+        tags: ['team-ordinary-politics-risk', 'team-caller-star-conflict-risk'],
+      };
+      const recentEventIds = [
+        'team-politics-ordinary-stand', 'team-politics-private-pressure', 'team-politics-hard-choice',
+        'team-politics-caller-vs-star', 'team-politics-star-vs-caller', 'team-politics-double-responsibility',
+      ].filter((eventId) => eventId !== id);
+      expect(pickEvent({ player: base, recentEventIds, rng: () => 0 })?.id).not.toBe(id);
+      expect(pickEvent({ player: { ...base, forceNextEvent: id }, recentEventIds, rng: () => 0 })?.id).not.toBe(id);
+    },
+  );
+
+  it.each([
+    ['back-caller', 'caller', 'IGL', 'star'],
+    ['back-star', 'star', 'AWPer', 'caller'],
+  ] as const)('assigns separate roles for %s when the first teammate qualifies for both', (choice, role, position, otherRole) => {
+    const dual: Teammate = { ...teammate('dual', 'IGL'), name: '吴Wave', personality: 'star', visibleIdentity: otherRole };
+    const other: Teammate = { ...teammate('other', position), name: '陆Rain', visibleIdentity: role };
+    const session = createSession({ ...player(), roster: [dual, other] }, 1);
+    session.currentEvent = toPublicEvent(getEventById('team-politics-hard-choice')!);
+    const { session: next, result } = applyChoice(session, choice, 100);
+    expect(next.player.roster?.map((tm) => tm.chemistry)).toEqual([37, 44]);
+    expect(result.passiveEffects).toContain('陆Rain默契 +4');
+    expect(result.passiveEffects).toContain('吴Wave默契 -3');
+  });
+
+  it.each([
+    ['back-caller', [36, 41]], ['back-star', [41, 36]],
+  ] as const)('keeps the only star available by using another caller when %s fails', (choice, chemistry) => {
+    const dual: Teammate = { ...teammate('dual', 'IGL'), personality: 'star', visibleIdentity: 'caller' };
+    const session = createSession({ ...player(), roster: [dual, teammate('other', 'IGL')] }, 1);
+    session.currentEvent = toPublicEvent(getEventById('team-politics-hard-choice')!);
+    const { session: next, result } = applyChoice(session, choice, -100);
+    expect(result.success).toBe(false);
+    expect(next.player.roster?.map((tm) => tm.chemistry)).toEqual(chemistry);
+  });
+
+  it('settles an already drawn old conflict without applying both effects to the same teammate', () => {
+    const dual: Teammate = { ...teammate('dual', 'IGL'), name: '吴Wave', visibleIdentity: 'star' };
+    const session = createSession({ ...player(), roster: [dual, teammate('other', 'Support')] }, 1);
+    session.currentEvent = toPublicEvent(getEventById('team-politics-hard-choice')!);
+    const { session: next, result } = applyChoice(session, 'back-caller', 100);
+    expect(next.player.round).toBe(11);
+    expect(next.player.roster?.map((tm) => tm.chemistry)).toEqual([44, 40]);
+    expect(result.passiveEffects.filter((text) => text.includes('吴Wave默契'))).toEqual(['吴Wave默契 +4']);
+  });
+
   it('limits teammate practice to one total session per week', () => {
     const session = createSession({ ...player(), actionPoints: 120 }, 1);
     const first = applyTeamPractice(session, 'slot-1');
@@ -82,6 +134,39 @@ describe('team management actions', () => {
     expect(first.player.roster?.find((tm) => tm.id === 'slot-1')?.chemistry).toBeGreaterThan(40);
     expect(() => applyTeamPractice({ ...session, player: first.player }, 'slot-2'))
       .toThrow('本周队友加练次数已达上限');
+  });
+
+  it('limits practice to the remaining stat and growth budget and reports the real chemistry gain', () => {
+    const session = createSession({ ...player(), actionPoints: 120 }, 1);
+    const target = session.player.roster![0]!;
+    target.stats.agility = 19.98;
+    target.chemistry = 100;
+    const first = applyTeamPractice(session, target.id);
+    expect(first.player.roster![0]!.stats.agility).toBe(20);
+    expect(first.player.roster![0]!.growthSpent).toBeCloseTo(0.02);
+    expect(first.result.effects).toContain('队友slot-1队友默契 +0');
+    target.stats.agility = 20;
+    const capped = applyTeamPractice(session, target.id);
+    expect(capped.player.roster![0]!.growthSpent).toBe(0);
+    expect(capped.result.narrative).toContain('已达成长上限');
+    target.stats.agility = 15;
+    target.growthSpent = 19.98;
+    const limited = applyTeamPractice(session, target.id);
+    expect(limited.player.roster![0]!.stats.agility).toBeCloseTo(15.02);
+    expect(limited.player.roster![0]!.growthSpent).toBe(20);
+  });
+
+  it('does not spend passive growth on teammates whose attributes are already maxed out', () => {
+    const session = createSession(player(), 1);
+    const stats = { agility: 20, intelligence: 20, mentality: 20, experience: 20 };
+    for (const tm of session.player.roster!) tm.stats = { ...stats };
+    session.currentEvent = toPublicEvent(getEventById('team-politics-hard-choice')!);
+    const { session: next } = applyChoice(session, 'back-caller', 100);
+    expect(next.player.round).toBe(session.player.round + 1);
+    for (const tm of next.player.roster!) {
+      expect(tm.stats).toEqual(stats);
+      expect(tm.growthSpent).toBe(0);
+    }
   });
 
   it('describes teammate practice growth with display-layer attributes', () => {
@@ -820,6 +905,17 @@ describe('team management actions', () => {
     expect(resolved.result.passiveEffects).toContain('队伍信任 +2');
     expect(resolved.result.passiveEffects).toContain('指挥队友默契 +4');
     expect(resolved.result.passiveEffects).toContain('明星队友默契 -3');
+  });
+
+  it.each([37, 50])('reports only real tag changes after an introduction at trust %i', (teamTrust) => {
+    const session = createSession({ ...player(), teamTrust, tags: [] }, 1);
+    session.currentEvent = toPublicEvent(getEventById('chain-team-joined')!);
+    const resolved = applyChoice(session, 'introduce-self', 100);
+    expect(resolved.result.success).toBe(true);
+    expect(resolved.result.tagsAdded.includes('team-trust')).toBe(teamTrust >= 40);
+    expect(resolved.result.tagsRemoved).not.toContain('team-trust');
+    expect(resolved.result.tagsRemoved).not.toContain('just-joined-team');
+    expect(resolved.session.history.at(-1)?.tagsAdded).toEqual(resolved.result.tagsAdded);
   });
 
   it('removes team-trust when team trust drops below 40', () => {

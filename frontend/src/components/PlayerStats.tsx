@@ -1,7 +1,8 @@
 'use client';
 
+import { roundDate } from '../../../shared/calendar';
 import type { Player, Stage, Trait } from '@/lib/types';
-import { STAGE_LABELS, formatMoney, formatTag } from '@/lib/format';
+import { STAGE_LABELS, departureStatus, formatMoney, formatTag } from '@/lib/format';
 
 interface Props {
   player: Player;
@@ -134,7 +135,7 @@ export function PlayerStats({ player, traits }: Props) {
                     负债 {formatMoney(Math.floor(activeLoan.remainingPrincipal * (1 + activeLoan.interestRate)))}
                   </span>
                   <span className="badge">
-                    {player.round >= activeLoan.dueRound ? '逾期' : `${activeLoan.dueRound - player.round}回合到期`}
+                    {player.round >= activeLoan.dueRound ? '逾期' : `${roundDate(activeLoan.dueRound, true, player)} 到期`}
                   </span>
                 </>
               )}
@@ -145,7 +146,7 @@ export function PlayerStats({ player, traits }: Props) {
               )}
               {isBroke && (
                 <span className="badge danger">
-                  连续破产 {player.consecutiveBrokeRounds} 回合
+                  连续破产 {player.consecutiveBrokeRounds} 周
                 </span>
               )}
             </div>
@@ -171,12 +172,12 @@ export function PlayerStats({ player, traits }: Props) {
           <div>
             {player.bailoutCooldown > 0 && (
               <span className="badge">
-                家庭救助 {player.bailoutCooldown}回合
+                家庭救助 {roundDate(player.round + player.bailoutCooldown + 1, false, player)} 恢复
               </span>
             )}
             {player.teamBailoutCooldown > 0 && (
               <span className="badge">
-                战队救助 {player.teamBailoutCooldown}回合
+                战队救助 {roundDate(player.round + player.teamBailoutCooldown + 1, false, player)} 恢复
               </span>
             )}
           </div>
@@ -201,13 +202,13 @@ export function PlayerStats({ player, traits }: Props) {
               薪资状态
             </div>
             <div style={{ fontSize: 10, color: 'var(--fg-2)' }}>
-              <div>距上次发薪: {player.round - salary.lastPayRound} 回合</div>
-              <div>发薪周期: {salary.payCycle} 回合/次</div>
+              <div>下次发薪　{roundDate(salary.lastPayRound + salary.payCycle, true, player)}</div>
+              <div>发薪周期　每 {salary.payCycle} 周</div>
               {salary.salaryRestoreRound != null && player.round < salary.salaryRestoreRound && (
-                <div>临时降薪中，{salary.salaryRestoreRound - player.round} 回合后恢复</div>
+                <div>临时降薪中，{roundDate(salary.salaryRestoreRound, true, player)} 恢复</div>
               )}
               {salary.originalMonthlySalary != null && player.team && salary.originalMonthlySalary !== player.team.monthlySalary && (
-                <div>原薪资: {formatMoney(salary.originalMonthlySalary)}K/月</div>
+                <div>原薪资: {formatMoney(salary.originalMonthlySalary)}/月</div>
               )}
             </div>
           </div>
@@ -217,7 +218,6 @@ export function PlayerStats({ player, traits }: Props) {
       {/* Teammate Departure Warning */}
       {player.pendingDeparture && (() => {
         const pd = player.pendingDeparture;
-        const roundsLeft = pd.departureRound - player.round;
         const pressure = pd.pressure ?? 0;
         const threshold = pd.pressureThreshold ?? 100;
         return (
@@ -246,7 +246,7 @@ export function PlayerStats({ player, traits }: Props) {
                 </span>
               )}
               <span className="badge">
-                {roundsLeft <= 1 ? '即将离队' : `${roundsLeft} 回合后离队`}
+                {departureStatus(player)}
               </span>
             </div>
             <div style={{ marginTop: 4, fontSize: 10, color: 'var(--fg-2)', lineHeight: 1.35 }}>

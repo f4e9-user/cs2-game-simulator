@@ -127,6 +127,113 @@ describe('event sequence', () => {
     ]);
   });
 
+  it('counts capped stress and insolvency once per week across a three-step story', () => {
+    const events = ['a', 'b', 'c'].map((id) => event(id, id));
+    for (const step of events) step.choices[0]!.check.automatic = true;
+    const p = player();
+    p.stats.money = 0;
+    p.stats.mentality = 5;
+    p.stress = 100;
+    p.stressMaxRounds = 2;
+    p.consecutiveBrokeRounds = 1;
+    const session = {
+      ...createSession(p, 1),
+      phase: 'event' as const,
+      currentEvent: toPublicEvent(events[0]!),
+      activeEventSequence: sequence(events),
+    };
+
+    const first = applyChoice(session, 'continue');
+    const second = applyChoice(first.session, 'continue');
+    for (const step of [first, second]) {
+      expect(step.session.status).toBe('active');
+      expect(step.session.player.stressMaxRounds).toBe(2);
+      expect(step.session.player.consecutiveBrokeRounds).toBe(1);
+      expect(step.result.passiveEffects.some((effect) => effect.startsWith('stress-pegged-'))).toBe(false);
+    }
+
+    const final = applyChoice(second.session, 'continue');
+    expect(final.session.player.stressMaxRounds).toBe(3);
+    expect(final.session.player.consecutiveBrokeRounds).toBe(2);
+    expect(final.result.passiveEffects).toContain('stress-pegged-3');
+    expect(final.session.ending).toBe('stress_breakdown');
+    expect(final.session.history.map((step) => step.playedRound)).toEqual([9, 9, 9]);
+    expect(final.session.player.stats.mentality).toBe(4);
+    const effects = final.session.history.flatMap((step) => step.passiveEffects);
+    expect(effects.filter((effect) => effect === 'broke-mentality-drain')).toHaveLength(1);
+    expect(effects.filter((effect) => effect === 'stress-from-broke')).toHaveLength(1);
+  });
+
+  it('applies insolvency penalties when funds first run out in the middle of a week', () => {
+    const events = ['a', 'b', 'c'].map((id) => event(id, id));
+    for (const step of events) step.choices[0]!.check.automatic = true;
+    events[1]!.choices[0]!.success.resourceDelta = { money: -20 };
+    const session = {
+      ...createSession(player(), 1),
+      phase: 'event' as const,
+      currentEvent: toPublicEvent(events[0]!),
+      activeEventSequence: sequence(events),
+    };
+    const first = applyChoice(session, 'continue');
+    const second = applyChoice(first.session, 'continue');
+    const final = applyChoice(second.session, 'continue');
+    expect(first.result.passiveEffects).not.toContain('stress-from-broke');
+    expect(second.result.passiveEffects).toContain('stress-from-broke');
+    expect(second.session.player.consecutiveBrokeRounds).toBe(0);
+    expect(final.result.passiveEffects).not.toContain('stress-from-broke');
+    expect(final.session.player.consecutiveBrokeRounds).toBe(1);
+    expect(final.session.player.stats.mentality).toBe(9);
+  });
+
+  it('resets weekly streaks at settlement and charges passive mentality stress just once', () => {
+    const events = ['a', 'b', 'c'].map((id) => event(id, id));
+    const session = {
+      ...createSession({
+        ...player(), stress: 55, stressMaxRounds: 2, consecutiveBrokeRounds: 2,
+        tags: ['breaking-down'],
+      }, 1),
+      phase: 'event' as const,
+      currentEvent: toPublicEvent(events[0]!),
+      activeEventSequence: sequence(events),
+    };
+
+    const first = applyChoice(session, 'continue');
+    const second = applyChoice(first.session, 'continue');
+    for (const step of [first, second]) {
+      expect(step.session.player.stressMaxRounds).toBe(2);
+      expect(step.session.player.consecutiveBrokeRounds).toBe(2);
+      expect(step.result.passiveEffects).not.toContain('stress-eased');
+    }
+
+    const final = applyChoice(second.session, 'continue');
+    expect(final.session.player.stressMaxRounds).toBe(0);
+    expect(final.session.player.consecutiveBrokeRounds).toBe(0);
+    expect(final.result.passiveEffects).toContain('stress-eased');
+    const effects = final.session.history.flatMap((step) => step.passiveEffects);
+    expect(effects.filter((effect) => effect === 'stress-decay-mentality')).toHaveLength(1);
+  });
+
+  it('applies forced rest recovery once per week even during a multi-step story', () => {
+    const events = [event('first', 'First'), event('last', 'Last')];
+    const session = {
+      ...createSession({
+        ...player(), restRounds: 2, tags: ['injured', 'forced-rest'],
+        volatile: { feel: 0, tilt: 0, fatigue: 90 },
+      }, 1),
+      phase: 'event' as const,
+      currentEvent: toPublicEvent(events[0]!),
+      activeEventSequence: sequence(events),
+    };
+    const first = applyChoice(session, 'continue');
+    expect(first.session.player.volatile.fatigue).toBe(90);
+    expect(first.session.player.restRounds).toBe(2);
+    const final = applyChoice(first.session, 'continue');
+    expect(final.session.player.restRounds).toBe(1);
+    expect(final.session.player.tags).toContain('forced-rest');
+    const effects = final.session.history.flatMap((step) => step.passiveEffects);
+    expect(effects.filter((effect) => effect.startsWith('强制休养：身体恢复'))).toHaveLength(1);
+  });
+
   it('locks non-sequence operations while a sequence is active', () => {
     const events = [event('seq-lock-1', 'Lock 1'), event('seq-lock-2', 'Lock 2')];
     const base = createSession(player(), 1);

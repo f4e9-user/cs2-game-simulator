@@ -3,6 +3,8 @@ import { STAGE_ORDER } from './constants.js';
 
 // --- Tournament-based stage gate system ---
 
+export const PROMOTION_RETRY_ROUNDS = 4;
+
 export interface TournamentGate {
   from: Stage;
   to: Stage;
@@ -106,4 +108,11 @@ export function checkTournamentPromotion(player: Player): PromotionCheck {
     to: canPromote ? gate.to : undefined,
     reasons,
   };
+}
+
+// A qualifying result can precede the fame requirement or the end of a cooldown.
+// Always use the current stage, including after a club promotion at year end.
+export function availablePromotionGate(player: Player): TournamentGate | undefined {
+  if (player.pendingMatch || player.restRounds > 0 || (player.promotionCooldown ?? 0) > player.round) return;
+  return checkTournamentPromotion(player).canPromote ? getGate(player.stage) : undefined;
 }

@@ -1,3 +1,4 @@
+import { dateLabel } from '../../../../shared/calendar.js';
 import type { GameSession } from '../../types.js';
 import type { BlockerInsight, ExplanationInsight } from './types.js';
 
@@ -20,7 +21,7 @@ export function buildEventExplanations(session: GameSession): ExplanationInsight
     explanations.push({
       id: 'pending-match',
       title: '已有待进行赛事',
-      detail: `${session.player.pendingMatch.displayName ?? session.player.pendingMatch.name} 将在第 ${session.player.pendingMatch.resolveWeek} 周进行，当前行动应围绕状态管理。`,
+      detail: `${session.player.pendingMatch.displayName ?? session.player.pendingMatch.name} 将在${dateLabel(session.player.pendingMatch.resolveYear, session.player.pendingMatch.resolveWeek, session.player.pendingMatch.resolveDay)}进行，当前行动应围绕状态管理。`,
       visibility: 'player',
     });
   }

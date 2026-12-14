@@ -112,7 +112,7 @@ const CORE_STAT_FIELDS: Array<{ key: Exclude<StatKey, 'money'>; label: string; h
 ];
 
 const RESOURCE_FIELDS: Array<{ key: keyof Pick<FormState, 'money' | 'fame' | 'stress' | 'round' | 'consecutiveLosses'>; label: string; hint: string }> = [
-  { key: 'money', label: '资金', hint: '1 点约等于 1K' },
+  { key: 'money', label: '资金', hint: '1 点对应 ¥1,000' },
   { key: 'fame', label: '名气', hint: '0-100' },
   { key: 'stress', label: '压力', hint: '0-100' },
   { key: 'round', label: '回合', hint: '调试时间推进' },
@@ -624,9 +624,14 @@ export default function DebugSessionPage() {
             <div className="stat-label">{new Date(summary.updatedAt).toLocaleString('zh-CN', { hour12: false })}</div>
           </div>
           <div className="panel" style={{ marginBottom: 0 }}>
+            {session.player.development ? <>
+              <div className="panel-title">独立成长</div>
+              <div className="stat-desc">每项能力独立训练，不使用旧版共享点数。</div>
+            </> : <>
             <div className="panel-title">成长上限</div>
             <div className="stat-label">{session.player.growthSpent ?? 0} / {rulesMeta?.growthCap ?? 0}</div>
             <div className="stat-desc">剩余 {growthRemaining} 点，只计算智力、敏捷、心态、体能；经验不占用成长上限。</div>
+            </>}
           </div>
         </div>
       )}
@@ -913,7 +918,7 @@ export default function DebugSessionPage() {
                 <div>sessionId: <span style={{ color: '#e6edf3' }}>{session.id}</span></div>
                 <div>apiToken: <span style={{ color: '#e6edf3', fontFamily: 'monospace' }}>{session.apiToken}</span></div>
                 <div>growthSpent: <span style={{ color: '#e6edf3' }}>{session.player.growthSpent ?? 0}</span></div>
-                <div>growthCap: <span style={{ color: '#e6edf3' }}>{rulesMeta?.growthCap ?? 0}</span></div>
+                {!session.player.development && <div>growthCap: <span style={{ color: '#e6edf3' }}>{rulesMeta?.growthCap ?? 0}</span></div>}
                 <div>growthRemaining: <span style={{ color: '#e6edf3' }}>{growthRemaining}</span></div>
                 <div>currentEvent: <span style={{ color: '#e6edf3' }}>{session.currentEvent ? session.currentEvent.id : '(none)'}</span></div>
                 <div>forceNextEvent: <span style={{ color: '#e6edf3' }}>{session.player.forceNextEvent ?? '(none)'}</span></div>

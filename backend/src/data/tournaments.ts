@@ -1,4 +1,12 @@
-import type { ChoiceDef, ClubTier, EventDef, Stage, StatDelta } from '../types.js';
+import type { ScheduleChange } from '../../../shared/calendar.js';
+import type { Player } from '../types.js';
+import { FIRST_SEASON_YEAR } from '../../../shared/leagueHistory.js';
+import type { ChoiceDef, ClubTier, EventDef, PendingMatch, Stage, StatDelta } from '../types.js';
+
+export function countsAsTitle(tournament: Tournament) {
+  return tournament.entryType !== 'open_qualifier' && tournament.entryType !== 'closed_qualifier' &&
+    tournament.tier !== 's-open' && tournament.tier !== 's-closed';
+}
 
 interface MatchReward {
   money: number;
@@ -68,10 +76,16 @@ const FOUR_STAGE: TournamentStage[] = [
   { name: '半决赛', difficultyBonus: 1, rewardShareOnEarlyExit: 0.5, seriesType: 'bo3' },
   { name: '决赛', difficultyBonus: 2, rewardShareOnEarlyExit: 0.7, seriesType: 'bo3' },
 ];
+const S_MAIN: TournamentStage[] = [
+  { name: '小组赛', difficultyBonus: -1, rewardShareOnEarlyExit: 0.1, seriesType: 'bo3', eliminationLosses: 2 },
+  { name: '八强赛', difficultyBonus: 0, rewardShareOnEarlyExit: 0.25, seriesType: 'bo3' },
+  { name: '半决赛', difficultyBonus: 1, rewardShareOnEarlyExit: 0.5, seriesType: 'bo3' },
+  { name: '决赛', difficultyBonus: 2, rewardShareOnEarlyExit: 0.7, seriesType: 'bo3' },
+];
 const SIX_STAGE: TournamentStage[] = [
-  { name: '入围赛', difficultyBonus: -2, rewardShareOnEarlyExit: 0.05 },
-  { name: '小组赛', difficultyBonus: -1, rewardShareOnEarlyExit: 0.15, eliminationLosses: 2 },
-  { name: '淘汰赛', difficultyBonus: 0, rewardShareOnEarlyExit: 0.3, seriesType: 'bo3' },
+  { name: '小组赛首轮', difficultyBonus: -2, rewardShareOnEarlyExit: 0.05, eliminationLosses: 2 },
+  { name: '小组出线战', difficultyBonus: -1, rewardShareOnEarlyExit: 0.15, eliminationLosses: 2, seriesType: 'bo3' },
+  { name: '十六强赛', difficultyBonus: 0, rewardShareOnEarlyExit: 0.3, seriesType: 'bo3' },
   { name: '八强赛', difficultyBonus: 1, rewardShareOnEarlyExit: 0.5, seriesType: 'bo3' },
   { name: '半决赛', difficultyBonus: 1, rewardShareOnEarlyExit: 0.7, seriesType: 'bo3' },
   { name: '决赛', difficultyBonus: 2, rewardShareOnEarlyExit: 0.85, seriesType: 'bo5' },
@@ -108,8 +122,10 @@ export interface Tournament {
   fameRequired?: number;
   // Team leaderboard points required to enter (only checked for big events).
   pointsRequired?: number;
-  // Weeks (1-48) when signup window is open. 'always' = every week.
-  // The match itself fires the *next* week.
+  // Stable yearly slots. Published changes are applied per save, never to the cache.
+  signupDay?: number;
+  firstDay?: number;
+  change?: ScheduleChange;
   signupWeeks: number[] | 'always';
   // Reward shape if you WIN the entire tournament (final stage success).
   reward: {
@@ -124,7 +140,7 @@ export interface Tournament {
   bracket: TournamentStage[];
 }
 
-const BASE_CALENDAR_YEAR = 2026;
+
 const YEAR_CACHE = new Map<number, Tournament[]>();
 
 const S_CITIES = ['Cologne', 'Katowice', 'Rio', 'Shanghai', 'Shenzhen', 'London', 'Singapore', 'Melbourne', 'Atlanta', 'Dallas', 'Abu Dhabi', 'Bucharest', 'Astana', 'Belgrade', 'Stockholm'];
@@ -133,7 +149,7 @@ const B_CITIES = ['Chengdu', 'Wuhan', 'Hangzhou', 'Busan', 'Manila', 'Taipei', '
 const REGIONS = ['Europe', 'North America', 'Asia', 'East Asia', 'South America', 'MENA'];
 
 function displayYear(year: number): number {
-  return BASE_CALENDAR_YEAR + year - 1;
+  return FIRST_SEASON_YEAR + year - 1;
 }
 
 function pickFrom<T>(arr: T[], index: number): T {
@@ -169,6 +185,9 @@ interface TournamentSeed {
 function finalizeTournament(seed: TournamentSeed, year: number): Tournament {
   return {
     ...seed,
+    signupDay: seed.signupWeeks === 'always' || seed.signupWeeks[0] === 1 ? 1
+      : 2 + ((year + (seed.signupWeeks[0] ?? 0)) % 3),
+    firstDay: seed.bracket.length > 2 ? 2 : 8 - seed.bracket.length,
     year,
     name: seed.displayName,
     difficulty: seed.baseDifficulty,
@@ -188,7 +207,18 @@ function milestone(
   return { stageIndex, label, rewards, requireWin };
 }
 
-export function buildYearTournaments(year: number): Tournament[] {
+export function buildYearTournaments(year: number, player?: Pick<Player, 'scheduleChanges'>): Tournament[] {
+  const base = yearCatalogue(year);
+  const changes = player?.scheduleChanges?.filter(c => c.year === year);
+  if (!changes?.length) return base;
+  return base.map(t => {
+    const change = changes.find(c => c.id === t.id);
+    if (!change) return t;
+    return { ...t, change, signupWeeks: change.newWeek ? [change.newWeek] : [] };
+  });
+}
+
+function yearCatalogue(year: number): Tournament[] {
   const cached = YEAR_CACHE.get(year);
   if (cached) return cached;
 
@@ -383,7 +413,7 @@ export function buildYearTournaments(year: number): Tournament[] {
       id: `y${year}-s-main-01`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'IEM', subtype: 'iem',
       displayName: `IEM ${pickFrom(S_CITIES, year + 1)} ${yyyy}`,
       description: '顶级国际大赛，赢一届就会被整个圈子记住。',
-      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 90, reason: 'world-ranking' }, fameRequired: 24, pointsRequired: 12, signupWeeks: [11], reward: { money: 70, experience: 6, fame: 10, points: 12, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, city: pickFrom(S_CITIES, year + 1), qualificationTargets: ['iem-main'], qualificationMilestones: [milestone(2, '晋级决赛', reward('iem-open'))],
+      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 90, reason: 'world-ranking' }, fameRequired: 24, pointsRequired: 12, signupWeeks: [11], reward: { money: 70, experience: 6, fame: 10, points: 12, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, city: pickFrom(S_CITIES, year + 1), qualificationTargets: ['iem-main'], qualificationMilestones: [milestone(2, '晋级决赛', reward('iem-open'))],
     },
     {
       id: `y${year}-a-02`, tier: 'a', progressionTier: 'a', entryType: 'direct_signup', brand: 'ESL Challenger League', subtype: 'challenger_league',
@@ -395,7 +425,7 @@ export function buildYearTournaments(year: number): Tournament[] {
       id: `y${year}-s-main-02`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'BLAST Bounty', subtype: 'blast_bounty',
       displayName: `BLAST Bounty Season ${blastBountySeasonBase + 1}`,
       description: '顶级奖金池赛事，邀请名单紧，压力也高。',
-      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 95, reason: 'partner-invite' }, fameRequired: 26, pointsRequired: 14, signupWeeks: [12], reward: { money: 72, experience: 6, fame: 10, points: 12, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, seasonIndex: blastBountySeasonBase + 1, qualificationMilestones: [milestone(2, '晋级决赛', reward('blast-closed'))],
+      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 95, reason: 'partner-invite' }, fameRequired: 26, pointsRequired: 14, signupWeeks: [12], reward: { money: 72, experience: 6, fame: 10, points: 12, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, seasonIndex: blastBountySeasonBase + 1, qualificationMilestones: [milestone(2, '晋级决赛', reward('blast-closed'))],
     },
     {
       id: `y${year}-major-01`, tier: 'major', progressionTier: 'major', entryType: 'invite', brand: 'IEM', subtype: 'major',
@@ -455,7 +485,7 @@ export function buildYearTournaments(year: number): Tournament[] {
       id: `y${year}-s-main-03`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'ESL Pro League', subtype: 'pro_league',
       displayName: `ESL Pro League Season ${proLeagueSeasonBase + 1}`,
       description: '顶级联赛循环，考验的是整段赛程的稳定性。',
-      stages: ['pro'], teamRequirement: 'pro', fameRequired: 28, pointsRequired: 15, signupWeeks: [20], reward: { money: 76, experience: 6, fame: 11, points: 13, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, seasonIndex: proLeagueSeasonBase + 1,
+      stages: ['pro'], teamRequirement: 'pro', fameRequired: 28, pointsRequired: 15, signupWeeks: [20], reward: { money: 76, experience: 6, fame: 11, points: 13, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, seasonIndex: proLeagueSeasonBase + 1,
     },
     {
       id: `y${year}-a-04`, tier: 'a', progressionTier: 'a', entryType: 'direct_signup', brand: 'YaLLa Compass', subtype: 'yalla_compass',
@@ -467,7 +497,7 @@ export function buildYearTournaments(year: number): Tournament[] {
       id: `y${year}-s-main-04`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'BLAST Open', subtype: 'blast_open',
       displayName: `BLAST Open ${pickFrom(S_CITIES, year + 4)} Season ${blastOpenSeasonBase + 1}`,
       description: 'BLAST 正赛站点，赛制凶，关注度也凶。',
-      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 100, reason: 'world-ranking' }, fameRequired: 28, pointsRequired: 16, signupWeeks: [24], reward: { money: 78, experience: 6, fame: 11, points: 13, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, city: pickFrom(S_CITIES, year + 4), seasonIndex: blastOpenSeasonBase + 1, qualificationTargets: ['blast-main'], qualificationMilestones: [milestone(2, '晋级决赛', reward('blast-closed'))],
+      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 100, reason: 'world-ranking' }, fameRequired: 28, pointsRequired: 16, signupWeeks: [24], reward: { money: 78, experience: 6, fame: 11, points: 13, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, city: pickFrom(S_CITIES, year + 4), seasonIndex: blastOpenSeasonBase + 1, qualificationTargets: ['blast-main'], qualificationMilestones: [milestone(2, '晋级决赛', reward('blast-closed'))],
     },
     {
       id: `y${year}-a-05`, tier: 'a', progressionTier: 'a', entryType: 'direct_signup', brand: 'Regional Masters', subtype: 'regional_masters',
@@ -479,7 +509,7 @@ export function buildYearTournaments(year: number): Tournament[] {
       id: `y${year}-s-main-05`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'FISSURE Playground', subtype: 'fissure',
       displayName: `FISSURE Playground #${fissureBase + 1}`,
       description: '高对抗度国际赛，队伍都爱拿来检验版本理解。',
-      stages: ['pro'], teamRequirement: 'pro', fameRequired: 30, pointsRequired: 16, signupWeeks: [28], reward: { money: 78, experience: 6, fame: 11, points: 13, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, seasonIndex: fissureBase + 1,
+      stages: ['pro'], teamRequirement: 'pro', fameRequired: 30, pointsRequired: 16, signupWeeks: [28], reward: { money: 78, experience: 6, fame: 11, points: 13, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, seasonIndex: fissureBase + 1,
     },
     {
       id: `y${year}-a-06`, tier: 'a', progressionTier: 'a', entryType: 'direct_signup', brand: 'Champion of Champions Tour', subtype: 'cct_alt',
@@ -497,7 +527,7 @@ export function buildYearTournaments(year: number): Tournament[] {
       id: `y${year}-s-main-06`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'Esports World Cup', subtype: 'ewc',
       displayName: `Esports World Cup ${yyyy}`,
       description: '超级奖金池赛事，所有人都会认真备战。',
-      stages: ['pro'], teamRequirement: 'pro', fameRequired: 32, pointsRequired: 18, signupWeeks: [34], reward: { money: 84, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE,
+      stages: ['pro'], teamRequirement: 'pro', fameRequired: 32, pointsRequired: 18, signupWeeks: [34], reward: { money: 84, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN,
     },
     {
       id: `y${year}-a-07`, tier: 'a', progressionTier: 'a', entryType: 'direct_signup', brand: 'ESL Challenger League', subtype: 'challenger_league',
@@ -509,13 +539,13 @@ export function buildYearTournaments(year: number): Tournament[] {
       id: `y${year}-s-main-07`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'BLAST Rivals', subtype: 'blast_rivals',
       displayName: `BLAST Rivals ${pickFrom(S_CITIES, year + 6)} Season ${blastRivalsSeasonBase + 1}`,
       description: '对手都很熟，细节被放大，失误就会被惩罚。',
-      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 100, reason: 'world-ranking' }, fameRequired: 32, pointsRequired: 18, signupWeeks: [39], reward: { money: 82, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, city: pickFrom(S_CITIES, year + 6), seasonIndex: blastRivalsSeasonBase + 1, qualificationTargets: ['blast-main'], qualificationMilestones: [milestone(2, '晋级决赛', reward('blast-closed'))],
+      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 100, reason: 'world-ranking' }, fameRequired: 32, pointsRequired: 18, signupWeeks: [39], reward: { money: 82, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, city: pickFrom(S_CITIES, year + 6), seasonIndex: blastRivalsSeasonBase + 1, qualificationTargets: ['blast-main'], qualificationMilestones: [milestone(2, '晋级决赛', reward('blast-closed'))],
     },
     {
       id: `y${year}-s-main-08`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'CS Asia Championships', subtype: 'asian_championship',
       displayName: `CS Asia Championships ${yyyy}`,
       description: '亚洲最高规格之一，区域豪强都会准时集合。',
-      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 96, reason: 'world-ranking' }, fameRequired: 30, pointsRequired: 17, signupWeeks: [40], reward: { money: 80, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, region: 'Asia',
+      stages: ['pro'], teamRequirement: 'pro', directEntryBypass: { minTeamTier: 'pro', minVrsScore: 96, reason: 'world-ranking' }, fameRequired: 30, pointsRequired: 17, signupWeeks: [40], reward: { money: 80, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, region: 'Asia',
     },
     {
       id: `y${year}-a-08`, tier: 'a', progressionTier: 'a', entryType: 'direct_signup', brand: 'Thunderpick World Championship Qualifier', subtype: 'thunderpick',
@@ -539,13 +569,13 @@ export function buildYearTournaments(year: number): Tournament[] {
       id: `y${year}-s-main-09`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'StarLadder StarSeries', subtype: 'starseries',
       displayName: `StarLadder StarSeries S${starSeriesBase + 1}`,
       description: '传统强赛，老牌豪门和新贵都想来这里站稳脚跟。',
-      stages: ['pro'], teamRequirement: 'pro', fameRequired: 30, pointsRequired: 18, signupWeeks: [46], reward: { money: 80, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, seasonIndex: starSeriesBase + 1,
+      stages: ['pro'], teamRequirement: 'pro', fameRequired: 30, pointsRequired: 18, signupWeeks: [46], reward: { money: 80, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, seasonIndex: starSeriesBase + 1,
     },
     {
       id: `y${year}-s-main-10`, tier: 's-class', progressionTier: 's-main', entryType: 'invite', brand: 'ESL Pro League', subtype: 'pro_league',
       displayName: `ESL Pro League Season ${proLeagueSeasonBase + 2}`,
       description: '年末 EPL，队伍状态、深度与执行力都会被彻底检验。',
-      stages: ['pro'], teamRequirement: 'pro', fameRequired: 32, pointsRequired: 18, signupWeeks: [47], reward: { money: 82, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: FOUR_STAGE, seasonIndex: proLeagueSeasonBase + 2,
+      stages: ['pro'], teamRequirement: 'pro', fameRequired: 32, pointsRequired: 18, signupWeeks: [47], reward: { money: 82, experience: 6, fame: 12, points: 14, stressDelta: 2 }, baseDifficulty: 4, bracket: S_MAIN, seasonIndex: proLeagueSeasonBase + 2,
     },
   ];
 
@@ -554,11 +584,11 @@ export function buildYearTournaments(year: number): Tournament[] {
   return built;
 }
 
-export function getTournament(id: string): Tournament | undefined {
+export function getTournament(id: string, player?: Pick<Player, 'scheduleChanges'>): Tournament | undefined {
   const generatedYear = /^y(\d+)-/.exec(id)?.[1];
   if (!generatedYear) return undefined;
   const year = Number(generatedYear);
-  return buildYearTournaments(year).find((t) => t.id === id);
+  return buildYearTournaments(year, player).find((t) => t.id === id);
 }
 
 // --- Stage-contextual match decision system ---
@@ -589,13 +619,13 @@ const STAGE_NARRATIVES: Record<StagePhase, Record<TierGroup, string>> = {
   },
   crunch: {
     rookie: '打到这一步，队友悄悄告诉你他手腕有点不对劲。再输就淘汰了。',
-    circuit: '淘汰赛压力上来了。教练在暂停时要求换战术，你有几秒钟做决定。',
+    circuit: '淘汰赛打得胶着，队友趁暂停提议换个打法。还有几秒钟，你得拿个主意。',
     pro: '对面开始针对你的打法，分析师在耳机里给你提示。改还是不改？',
     elite: '中盘胶着，观众席安静下来。对方暂停结束，你必须做出选择。',
   },
   finale: {
     rookie: '决赛！奖金不多，但这是你打过最大的舞台。紧不紧张只有自己知道。',
-    circuit: '决赛对面是联赛顶队，赢了能直接被签下。你感觉手指没有平时那么灵。',
+    circuit: '决赛对手是联赛强队。听说有几家俱乐部的星探来看比赛，你的手指有点发僵。',
     pro: '大场决赛。弹幕全是你的名字，直播间气氛把你的心率推上去了。',
     elite: '万人馆，决赛局。对面上台时全场爆出欢呼声。你戴上耳机，按下准备。',
   },
@@ -837,7 +867,7 @@ function buildCrunchChoices(
     {
       id: 'tactical-switch',
       label: '临场换战术：放弃原计划，根据对手即时调整',
-      description: '教练建议换打法，考验临场应变和执行力。',
+      description: '队友提议换个打法，考验临场应变和执行力。',
       check: {
         primary: 'intelligence',
         secondary: 'experience',
@@ -1022,6 +1052,7 @@ function buildFinaleChoices(
 export function synthesizeMatchEvent(
   t: Tournament,
   stageIndex: number,
+  groupRound?: PendingMatch['groupRound'],
 ): EventDef {
   const stage = t.bracket[stageIndex] ?? t.bracket[0]!;
   const isFinal = stageIndex === t.bracket.length - 1;
@@ -1030,15 +1061,22 @@ export function synthesizeMatchEvent(
 
   const phase = getPhase(stageIndex, isFinal);
   const tierGroup = getTierGroup(t.tier);
-  const narrative = `《${t.name}》${stage.name}。${STAGE_NARRATIVES[phase][tierGroup]}`;
+  const group = groupRound && groupRound !== 'knockout' ? {
+    opening: ['小组赛首轮', '首战获胜进入胜者组，失利则要从败者组连赢两场才能出线。'],
+    winners: ['胜者组出线战', '获胜锁定小组第一，失利仍能参加小组决胜战。'],
+    losers: ['败者组淘汰战', '双方都已输过一场。胜者进入小组决胜战，负者出局。'],
+    decider: ['小组决胜战', '双方战绩都是一胜一负。最后一个晋级席位归胜者。'],
+  }[groupRound] : undefined;
+  const name = group?.[0] ?? stage.name;
+  const narrative = `《${t.name}》${name}。${group?.[1] ?? STAGE_NARRATIVES[phase][tierGroup]}`;
 
   const choices: ChoiceDef[] = [
     {
       id: 'match-play',
       label: '上场比赛',
-      description: isFinal
+      description: group?.[1] ?? (isFinal
         ? '决赛，全力以赴。'
-        : `赢下晋级${nextStageName ? `，进入${nextStageName}` : '下一阶段'}。`,
+        : `赢下晋级${nextStageName ? `，进入${nextStageName}` : '下一阶段'}。`),
       // dc=0: 实际胜负由 matchSimulator 决定，resolveChoice 不会被调用
       check: { primary: 'agility', dc: 0 },
       success: { narrative: '' }, // 由 simulateMatch.summary 覆盖
@@ -1049,7 +1087,7 @@ export function synthesizeMatchEvent(
   return {
     id: `tournament-${t.id}--${stageIndex}`,
     type: 'match',
-    title: `${t.name} · ${stage.name}`,
+    title: `${t.name} · ${name}`,
     narrative,
     stages: ['rookie', 'youth', 'second', 'pro'],
     difficulty: diff,
@@ -1098,16 +1136,32 @@ export function tournamentStageEliminationLosses(t: Tournament, stageIndex: numb
 export function tournamentInitialStageIndex(t: Tournament, teamTier?: ClubTier | null): number {
   if (teamTier !== 'top') return 0;
   if (t.tier !== 's-class' && t.tier !== 'major') return 0;
-  const groupIndex = t.bracket.findIndex((stage) => stage.name === '小组赛');
+  const groupIndex = t.bracket.findIndex((stage) => (stage.eliminationLosses ?? 1) > 1);
   return groupIndex > 0 ? groupIndex : 0;
 }
 
-// Win-points + win-fame at this stage (leaderboard simulation might use this).
+export function stillInStage(t: Tournament, stage: number, losses = 0, groupRound?: PendingMatch['groupRound']): boolean {
+  if (groupRound) return groupRound === 'opening' || groupRound === 'winners';
+  // Older draws had a single-loss play-in followed by a group retry.
+  if (t.tier === 's-class' || t.tier === 'major') return stage === 1 && losses === 0;
+  return losses + 1 < tournamentStageEliminationLosses(t, stage);
+}
+
+// Only earning a playoff berth pays the group award. Both routes to the
+// playoffs should receive the same amount, even after a three-match run.
+export function winAdvancesStage(groupRound?: PendingMatch['groupRound']): boolean {
+  return groupRound !== 'opening' && groupRound !== 'losers';
+}
+
 export function stageRewardDelta(
   t: Tournament,
   stageIndex: number,
   won: boolean,
+  previousLosses = 0,
+  groupRound?: PendingMatch['groupRound'],
 ): { points: number; fame: number } {
+  if (won ? !winAdvancesStage(groupRound)
+    : stillInStage(t, stageIndex, previousLosses, groupRound)) return { points: 0, fame: 0 };
   const stage = t.bracket[stageIndex] ?? t.bracket[0]!;
   const isFinal = stageIndex === t.bracket.length - 1;
   if (won) {
@@ -1115,7 +1169,7 @@ export function stageRewardDelta(
       ? { points: t.reward.points, fame: t.reward.fame }
       : {
           points: Math.floor(t.reward.points / 4),
-          fame: Math.floor(t.reward.fame / 5),
+          fame: Math.floor(t.reward.fame / Math.max(5, t.bracket.length + 1)),
         };
   }
   return {

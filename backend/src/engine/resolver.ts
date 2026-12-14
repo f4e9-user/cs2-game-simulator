@@ -38,6 +38,8 @@ import {
   TILT_MIN,
   growthFactor,
 } from './constants.js';
+import { trainingGain, type Talent } from './talent.js';
+import type { TrainingSkill } from '../../../shared/development.js';
 import { scaleGrowthByAge } from './age.js';
 import { applyMoneyDeltaToStats } from './money.js';
 
@@ -150,8 +152,9 @@ export function applyGrowth(
   buffs: Buff[],
   actionTag: string,
   age?: number,
+  context?: { talent: Talent; player: Player },
 ): { stats: Stats; grown: number } {
-  const remainingCap = Math.max(0, GROWTH_CAP - growthSpent);
+  const remainingCap = context ? Infinity : Math.max(0, GROWTH_CAP - growthSpent);
   if (remainingCap <= 0 || !CORE_STAT_KEYS.includes(growthKey)) {
     return { stats, grown: 0 };
   }
@@ -165,7 +168,10 @@ export function applyGrowth(
   const current = stats[growthKey];
   const factor = growthFactor(current);
   const ageScaledRawAmount = typeof age === 'number' ? scaleGrowthByAge(coreGrowthKey, rawAmount, age) : rawAmount;
-  const applied = Math.min(ageScaledRawAmount * factor * multiplier, remainingCap, STAT_MAX - current);
+  const amount = ageScaledRawAmount * factor * multiplier;
+  const applied = context
+    ? trainingGain(context.talent, context.player, growthKey as TrainingSkill, amount)
+    : Math.min(amount, remainingCap, STAT_MAX - current);
   if (applied <= 0) return { stats, grown: 0 };
 
   const newStats = { ...stats };
@@ -177,6 +183,7 @@ export function applyCareerExperienceGrowth(
   stats: Stats,
   rawAmount: number,
   age?: number,
+  multiplier = 1,
 ): { stats: Stats; grown: number } {
   if (rawAmount <= 0) return { stats, grown: 0 };
   const ageScaledRawAmount = typeof age === 'number' ? scaleGrowthByAge('experience', rawAmount, age) : rawAmount;
@@ -187,7 +194,7 @@ export function applyCareerExperienceGrowth(
     current < 15 ? 0.45 :
     current < EXPERIENCE_SOFT_CAP ? 0.25 :
     0.1;
-  const applied = Math.min(ageScaledRawAmount * factor, STAT_MAX - current);
+  const applied = Math.min(ageScaledRawAmount * factor * multiplier, STAT_MAX - current);
   if (applied <= 0) return { stats, grown: 0 };
   const next = {
     ...stats,
@@ -283,6 +290,7 @@ function detectionDC(chance: number): number {
 export type ResultTier = 'critical_success' | 'success' | 'failure' | 'critical_failure';
 
 export interface ResolveInput {
+  talent?: Talent;
   player: Player;
   event: EventDef;
   choice: ChoiceDef;
@@ -310,6 +318,8 @@ export interface ResolveResult {
   tiltDelta: number;
   fatigueDelta: number;
   moneyDelta: number;
+  /** Team award before an amateur player's share is credited. */
+  amateurPrize?: number;
   // 核心成长（极小）
   growthApplied: number;
   growthKey?: StatKey;
@@ -325,7 +335,11 @@ export function resolveChoice(input: ResolveInput): ResolveResult {
   let dc: number;
   let naturalRoll: number;
 
-  if (choice.check.detection) {
+  if (choice.check.automatic) {
+    success = true;
+    resultTier = 'success';
+    naturalRoll = roll = dc = 0;
+  } else if (choice.check.detection) {
     // 侦测检定：统一进 d20+属性 框架（智力 + 心态*0.5）
     // 低系数确保属性有影响但不压制随机性
     const chance = choice.check.detection.chanceByStage[player.stage] ?? 0;
@@ -424,6 +438,7 @@ export function resolveChoice(input: ResolveInput): ResolveResult {
       player.buffs,
       event.type,
       player.age,
+      input.talent && player.development ? { talent: input.talent, player } : undefined,
     );
     nextStats = result.stats;
     growthApplied = result.grown;

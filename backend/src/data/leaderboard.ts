@@ -17,6 +17,7 @@ interface LeaderboardContext {
   id: string;
   player: Player;
   worldClubs?: WorldClubPool;
+  leaderboard?: LeaderboardTeam[];
 }
 
 // Deterministic hash for seeding player assignments from team name.
@@ -55,13 +56,14 @@ function pickPlayersForTeam(teamName: string): string[] {
 
 export function buildLeaderboard(
   session: LeaderboardContext,
-  previousLeaderboard?: LeaderboardTeam[],
+  previousLeaderboard = session.leaderboard,
 ): LeaderboardTeam[] {
   const all: LeaderboardTeam[] = [];
   const playerTeamId = session.player.team?.clubId;
-  const previousFreeAgentPoints = previousLeaderboard?.find((row) => row.clubId === 'free-agent')?.points
-    ?? previousLeaderboard?.find((row) => row.isPlayer && row.kind === 'free-agent')?.points
-    ?? 0;
+  const amateur = session.player.amateur;
+  const entry = amateur?.id ?? 'free-agent';
+  // Team results belong to that particular five, not to future squads.
+  const entryPoints = previousLeaderboard?.find(row => row.clubId === entry)?.points ?? 0;
 
   if (session.worldClubs) {
     const clubIds = [
@@ -115,23 +117,25 @@ export function buildLeaderboard(
     }
     if (!session.player.team) {
       all.push({
-        clubId: 'free-agent',
-        name: '自由人',
-        tag: 'FREE',
-        region: '—',
-        points: previousFreeAgentPoints,
+        clubId: entry,
+        name: amateur?.name ?? '自由人',
+        tag: amateur ? 'MIX' : 'FREE',
+        region: amateur ? session.player.originRegion : '—',
+        players: amateur ? [session.player.name, ...amateur.members.map(m => m.name)] : undefined,
+        points: entryPoints,
         isPlayer: true,
-        kind: 'free-agent',
+        kind: amateur ? 'amateur' : 'free-agent',
       });
     }
   } else {
     const playerTeam: LeaderboardTeam = {
-      name: session.player.team?.name ?? '自由人',
-      tag: session.player.team?.tag ?? 'FREE',
-      region: session.player.team?.region ?? '—',
-      points: 0,
+      name: session.player.team?.name ?? amateur?.name ?? '自由人',
+      tag: session.player.team?.tag ?? (amateur ? 'MIX' : 'FREE'),
+      clubId: playerTeamId ?? entry,
+      region: session.player.team?.region ?? (amateur ? session.player.originRegion : '—'),
+      points: playerTeamId ? 0 : entryPoints,
       isPlayer: true,
-      kind: session.player.team ? 'club' : 'free-agent',
+      kind: session.player.team ? 'club' : amateur ? 'amateur' : 'free-agent',
     };
     all.push(playerTeam);
 

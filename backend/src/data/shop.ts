@@ -37,15 +37,15 @@ export interface ShopItem {
 }
 
 export const SHOP_ITEMS: ShopItem[] = [
-  // ── 消耗品（每周每种限购 2 次，由购买入口统一限制）──────────────
+  // ── 消耗品（每周合计限购 2 次，由购买入口统一限制）──────────────
   {
     id: 'energy-drink',
-    name: '能量饮料',
-    description: '一罐进去，疲劳立减。',
+    name: '训练周能量补给箱',
+    description: '给五人训练组备一周的能量饮料和加餐。你的疲劳 −8，可能影响睡眠或增加压力。',
     category: 'consumable',
-    priceMoney: 3, // 3K
+    priceMoney: 2,
     cooldownRounds: 0,
-    effect: { fatigueDelta: -14 },
+    effect: { fatigueDelta: -8 },
     negativeEvents: [
       {
         chance: 0.2,
@@ -79,17 +79,17 @@ export const SHOP_ITEMS: ShopItem[] = [
   },
   {
     id: 'meal-kit',
-    name: '外卖套餐',
-    description: '好好吃一顿，心情和体力都回来一些。',
+    name: '训练周营养配餐',
+    description: '为五人训练组配送一周的午晚餐。你的疲劳 −7、压力 −4，临时加餐另计。',
     category: 'consumable',
-    priceMoney: 3, // 3K
+    priceMoney: 3,
     cooldownRounds: 0,
-    effect: { fatigueDelta: -10, stressDelta: -4 },
+    effect: { fatigueDelta: -7, stressDelta: -4 },
     negativeEvents: [
       {
         chance: 0.15,
-        effect: { moneyDelta: -2 },
-        narrative: '这一单最后又加了配送费和小食，便宜恢复变成了一笔额外开销。',
+        effect: { moneyDelta: -1 },
+        narrative: '训练比预计结束得晚，这周又给大家加订了几次夜宵。',
       },
       {
         chance: 0.15,
@@ -110,17 +110,17 @@ export const SHOP_ITEMS: ShopItem[] = [
   {
     id: 'painkiller',
     name: '止痛药',
-    description: '暂时压制身体不适，让手腕撑过今天。',
+    description: '疲劳 −12，下次疲劳增加量降低 15%。可能影响训练。',
     category: 'consumable',
     priceMoney: 6, // 6K
     cooldownRounds: 0,
     effect: {
-      fatigueDelta: -22,
+      fatigueDelta: -12,
       buffAdd: {
         id: 'painkiller-cover',
         label: '止痛维持',
         actionTag: 'all',
-        fatigueGainMultiplier: 0.75,
+        fatigueGainMultiplier: 0.85,
         remainingUses: 1,
         consumeOn: 'fatigue',
       },
@@ -148,31 +148,30 @@ export const SHOP_ITEMS: ShopItem[] = [
     ],
   },
 
-  // ── 服务类（每周每种限购 1 次；深度恢复服务另有 4-8 回合冷却）───────
+  // ── 服务类（每周合计限购 1 次；深度恢复服务另有 4-8 回合冷却）───────
   {
     id: 'psych-session',
     name: '心理咨询',
-    description: '和运动心理师谈一小时，把压力拆成能处理的碎片。',
+    description: '压力 −25，接下来 3 次压力增加量降低 15%。',
     category: 'service',
     priceMoney: 15, // 15K
     cooldownRounds: 6,
     effect: {
-      stressDelta: -100,
+      stressDelta: -25,
       buffAdd: {
         id: 'psych-calm',
         label: '心理稳定',
         actionTag: 'all',
-        growthMultiplier: 1.05,
         stressGainMultiplier: 0.85,
         remainingUses: 3,
-        consumeOn: 'any',
+        consumeOn: 'stress',
       },
     },
   },
   {
     id: 'aim-coach',
     name: '枪法私教',
-    description: '请教练盯着你把拉枪和定位一点点抠顺，短期训练收益更高，但练法不合拍也可能把手感练乱。',
+    description: '接下来 4 次天梯训练的敏捷收益 +18%，练法不合拍可能打乱手感。',
     category: 'service',
     priceMoney: 30,
     cooldownRounds: 0,
@@ -198,12 +197,12 @@ export const SHOP_ITEMS: ShopItem[] = [
   {
     id: 'tactical-review',
     name: '战术复盘',
-    description: '拉上分析师和队友把 demo 过一遍，理清思路后训练效率更高。',
+    description: '压力 −8，接下来 4 次系统训练的智力收益 +15%。',
     category: 'service',
     priceMoney: 25,
     cooldownRounds: 0,
     effect: {
-      stressDelta: -12,
+      stressDelta: -8,
       buffAdd: {
         id: 'tactical-review',
         label: '战术复盘',
@@ -223,9 +222,53 @@ export const SHOP_ITEMS: ShopItem[] = [
     ],
   },
   {
+    id: 'mental-rehearsal',
+    name: '赛前情境演练',
+    description: '压力 −6，下一场正式对阵的结算压力降低 25%。',
+    category: 'service',
+    priceMoney: 18,
+    cooldownRounds: 2,
+    effect: {
+      stressDelta: -6,
+      buffAdd: {
+        id: 'series-preparation', label: '情境演练', actionTag: 'match',
+        matchStressMultiplier: 0.75, matchScope: 'series', remainingUses: 1, consumeOn: 'match',
+      },
+    },
+  },
+  {
+    id: 'series-recovery',
+    name: '长赛体能准备',
+    description: '下一场正式对阵的比赛疲劳降低 20%，包括系列赛的每张地图。',
+    category: 'service',
+    priceMoney: 24,
+    cooldownRounds: 2,
+    effect: {
+      buffAdd: {
+        id: 'series-preparation', label: '体能准备', actionTag: 'match',
+        matchFatigueMultiplier: 0.8, matchScope: 'series', remainingUses: 1, consumeOn: 'match',
+      },
+    },
+  },
+  {
+    id: 'match-analysis',
+    name: '对手录像研究',
+    description: '投入精力研究对局，疲劳 +6，下一场正式对阵经验收益 +30%。',
+    category: 'service',
+    priceMoney: 16,
+    cooldownRounds: 2,
+    effect: {
+      fatigueDelta: 6,
+      buffAdd: {
+        id: 'series-preparation', label: '录像研究', actionTag: 'match', growthKey: 'experience',
+        growthMultiplier: 1.3, matchScope: 'series', remainingUses: 1, consumeOn: 'match',
+      },
+    },
+  },
+  {
     id: 'short-trip',
     name: '短途旅行',
-    description: '离开城市两三天，彻底切断与比赛的联系。',
+    description: '压力 −35、疲劳 −30。需要停训，手感归零。',
     category: 'service',
     priceMoney: 30, // 30K
     cooldownRounds: 8,
@@ -238,7 +281,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   {
     id: 'massage-therapy',
     name: '理疗按摩',
-    description: '让理疗师把肩颈和前臂彻底放松下来，恢复很扎实，但按得太重也可能适得其反。',
+    description: '疲劳 −20、压力 −15。偶尔会因不适而少恢复一些。',
     category: 'service',
     priceMoney: 35,
     cooldownRounds: 4,
@@ -277,27 +320,26 @@ export const SHOP_ITEMS: ShopItem[] = [
   {
     id: 'pro-peripherals',
     name: '游戏外设升级',
-    description: '新鼠标、键盘、鼠标垫——好的外设能突破手感上限。价格随等级递增，但不保证一定有效。',
+    description: '每级提高手感上限 0.5。每周可升级一次，满级后有 12 次天梯敏捷收益加成。',
     category: 'equipment',
     priceMoney: 0,     // 占位，实际由 PERIPHERAL_PRICES[peripheralTier] 决定
-    cooldownRounds: 0, // 无冷却，由满级检查控制
+    cooldownRounds: 1,
     effect: {},        // 效果由 applyShopPurchase 特殊分支处理
   },
   {
     id: 'ergo-chair',
     name: '人体工学椅',
-    description: '腰不酸了，坐满6小时也不累。',
+    description: '接下来 24 次疲劳增加量降低 15%，不改变基础体能。',
     category: 'equipment',
     priceMoney: 35, // 35K
     cooldownRounds: 20,
     effect: {
-      constitutionDelta: 2,
       buffAdd: {
         id: 'ergo-recovery',
         label: '人体工学',
         actionTag: 'all',
         fatigueGainMultiplier: 0.85,
-        remainingUses: 15,
+        remainingUses: 24,
         consumeOn: 'fatigue',
       },
     },
@@ -305,13 +347,12 @@ export const SHOP_ITEMS: ShopItem[] = [
   {
     id: 'wrist-brace',
     name: '护腕支撑套',
-    description: '给手腕加一层稳定支撑，短期训练更稳，也能缓一口气，但不一定完全适配你的发力习惯。',
-    category: 'equipment',
-    priceMoney: 30, // 30K
+    description: '疲劳 −8，接下来 5 次疲劳增加量降低 10%。',
+    category: 'service',
+    priceMoney: 18, // 30K
     cooldownRounds: 6,
     effect: {
-      fatigueDelta: -12,
-      stressDelta: -15,
+      fatigueDelta: -8,
       buffAdd: {
         id: 'wrist-support',
         label: '腕部支撑',
@@ -339,7 +380,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   {
     id: 'team-dinner',
     name: '请队友吃饭',
-    description: '轻松的氛围能化解不少积怨，但饭桌上也可能出意外。',
+    description: '压力 −10，尝试化解队内矛盾。聚餐也可能引发争执。',
     category: 'social',
     priceMoney: 10, // 10K
     cooldownRounds: 3,
@@ -364,7 +405,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   {
     id: 'fan-meetup',
     name: '粉丝见面会',
-    description: '当面感受支持者的热情，名气小幅上升，但这也很消耗人，偶尔还会出乱子。',
+    description: '近期热度最多 +10、压力 +8。不影响竞技声望。',
     category: 'social',
     priceMoney: 15, // 15K
     cooldownRounds: 3,
@@ -382,14 +423,14 @@ export const SHOP_ITEMS: ShopItem[] = [
       {
         chance: 0.20,
         effect: { fameDelta: -5, stressDelta: 10 },
-        narrative: '某媒体断章取义，把你的一句话炒成了负面新闻，名气反而受损。',
+        narrative: '活动提前结束，关注度低于预期。',
       },
     ],
   },
   {
     id: 'pr-interview',
     name: '媒体专访',
-    description: '安排一次更正式的采访和露出，能带来名气，但说错一句话也可能被无限放大。',
+    description: '近期热度最多 +8、压力 +5。不影响竞技声望。',
     category: 'social',
     priceMoney: 25,
     cooldownRounds: 4,
@@ -408,8 +449,8 @@ export const SHOP_ITEMS: ShopItem[] = [
   },
   {
     id: 'hire-agent',
-    name: '签约经纪人',
-    description: '把商务、采访和部分资源协调交给职业经纪人，后续也会逐渐带来新的机会与麻烦。',
+    name: '签约商务代理',
+    description: '品牌报价 +10%。代理帮你分担接下来 12 次压力，随后合约到期。',
     category: 'social',
     priceMoney: 60,
     cooldownRounds: 0,
@@ -418,17 +459,17 @@ export const SHOP_ITEMS: ShopItem[] = [
       tagAdd: 'has-agent',
       buffAdd: {
         id: 'agent-support',
-        label: '经纪团队',
+        label: '商务代理',
         actionTag: 'all',
-        growthMultiplier: 1.12,
-        remainingUses: 9999,
-        consumeOn: 'growth',
+        stressGainMultiplier: 0.92,
+        remainingUses: 12,
+        consumeOn: 'stress',
       },
     },
   },
   {
     id: 'fire-agent',
-    name: '解雇经纪人',
+    name: '结束商务代理',
     description: '结束这段合作，暂时少掉外部安排，也失去经纪团队带来的长期帮助。',
     category: 'social',
     priceMoney: 0,

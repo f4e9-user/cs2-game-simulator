@@ -1,6 +1,7 @@
 import { generateRoster } from '../data/roster.js';
 import { getClubProfile } from '../data/clubProfiles.js';
 import type {
+  EventDef,
   GameSession,
   PendingDeparture,
   Player,
@@ -14,12 +15,12 @@ import type {
   TeamActionResult,
   TeamIdentity,
   TeamOffer,
-  WorldPlayer,
 } from '../types.js';
-import { applyAgeToStats } from './age.js';
-import { TEAMMATE_GROWTH_CAP } from './constants.js';
+import { teammatePracticeGain, worldPlayerToTeammate } from './npcDevelopment.js';
+import { STAT_MAX, TEAMMATE_GROWTH_CAP } from './constants.js';
 import { makeRng } from './resolver.js';
 import { applyMoneyTransaction } from './money.js';
+import { recordCash } from './economy.js';
 import { previewClubRuntime } from './worldClubs.js';
 import {
   canInfluenceByCalling,
@@ -41,7 +42,7 @@ import {
   DEPARTURE_INITIAL_PRESSURE,
   DEPARTURE_PRESSURE_THRESHOLD,
 } from './departure.js';
-import { assertNoActiveEventSequence } from './phase.js';
+import { assertNoActiveEventSequence, type RoutineSession } from './phase.js';
 
 function consumeRoundCombos(roundCombos: RoundCombo[], consumedIds: Set<string>): RoundCombo[] {
   return roundCombos
@@ -197,32 +198,17 @@ const TEAM_TRAINING_FOCUS_LABELS: Record<TeamTrainingFocus, string> = {
   mental: '心态稳定',
 };
 
-function worldPlayerToTeammate(worldPlayer: WorldPlayer, _slotIndex: number, fallbackChemistry: number): Teammate {
-  const stats = applyAgeToStats({ ...worldPlayer.stats, money: 0 }, worldPlayer.age);
-  return {
-    id: worldPlayer.id,
-    name: worldPlayer.name,
-    role: worldPlayer.role,
-    personality: worldPlayer.personality,
-    traits: [...worldPlayer.traits],
-    stats: {
-      agility: stats.agility,
-      intelligence: stats.intelligence,
-      mentality: stats.mentality,
-      experience: stats.experience,
-    },
-    growthSpent: 0,
-    chemistry: clampTeammateChemistry(worldPlayer.internalChemistry ?? fallbackChemistry),
-  };
-}
-
 export function rosterFromClubRuntime(session: GameSession, offer: TeamOffer, rng: () => number): Teammate[] {
   const runtime = previewClubRuntime(session, offer.clubId);
   const fallbackChemistry = runtime.internalChemistry;
   const starters = runtime.fullRoster.filter((worldPlayer) => worldPlayer.status === 'starter');
-  const source = (starters.length >= 4 ? starters : runtime.fullRoster).slice(0, 4);
+  // The trial lineup rests the player in the position being auditioned.
+  // The regular starter keeps their place on the club's permanent roster.
+  const trialRole = offer.amateurInvite?.role;
+  const partners = trialRole ? starters.filter(member => member.role !== trialRole) : starters;
+  const source = (partners.length >= 4 ? partners : starters.length >= 4 ? starters : runtime.fullRoster).slice(0, 4);
   if (source.length >= 4) {
-    return source.map((worldPlayer, index) => worldPlayerToTeammate(worldPlayer, index, fallbackChemistry));
+    return source.map((worldPlayer) => worldPlayerToTeammate(worldPlayer, fallbackChemistry));
   }
   return generateRoster(offer.tier, rng);
 }
@@ -300,7 +286,7 @@ export function joinReason(need: RosterNeed, fillsNeed: boolean, overlaps: RoleO
 }
 
 function currentClubProfile(player: Player) {
-  return player.team ? getClubProfile(player.team.clubId, player.team.tier) : null;
+  return player.team ? getClubProfile(player.team.orgId ?? player.team.clubId, player.team.tier) : null;
 }
 
 function isCurrentMatchWeek(player: Player): boolean {
@@ -399,17 +385,15 @@ function rollTeamAction(
   return { success: naturalRoll === 20 || (naturalRoll !== 1 && roll >= dc), roll, dc, naturalRoll };
 }
 
-function applyTeammateGrowth(tm: Teammate, stat: keyof Teammate['stats'], amount: number): Teammate {
-  const remaining = Math.max(0, TEAMMATE_GROWTH_CAP - (tm.growthSpent ?? 0));
-  if (remaining <= 0 || amount <= 0) return tm;
-  const applied = Math.min(amount, remaining);
+export function applyTeammateGrowth(tm: Teammate, stat: keyof Teammate['stats'], amount: number, session?: GameSession): Teammate {
+  const spent = tm.growthSpent ?? 0;
+  const gain = session && teammatePracticeGain(session, tm, stat, amount);
+  const applied = Math.min(gain ?? Math.min(amount, TEAMMATE_GROWTH_CAP - spent), STAT_MAX - tm.stats[stat]);
+  if (applied <= 0) return tm;
   return {
     ...tm,
-    stats: {
-      ...tm.stats,
-      [stat]: Math.round((tm.stats[stat] + applied) * 10) / 10,
-    },
-    growthSpent: Math.round(((tm.growthSpent ?? 0) + applied) * 10) / 10,
+    stats: { ...tm.stats, [stat]: tm.stats[stat] + applied },
+    growthSpent: spent + applied,
   };
 }
 
@@ -434,20 +418,48 @@ function teammateHasIdentity(player: Player, teammate: Teammate, identity: TeamI
   return deriveTeammateIdentities(teammate, player.roster ?? []).includes(identity);
 }
 
-function findTeammateByIdentity(player: Player, identity: TeamIdentity): Teammate | undefined {
+export function findTeammateByIdentity(player: Player, identity: TeamIdentity): Teammate | undefined {
   return (player.roster ?? []).find((tm) => teammateHasIdentity(player, tm, identity));
+}
+
+// A two-sided event needs the same pair whichever side the player supports.
+// An empty map means no pair is needed. Null means this roster cannot supply one.
+export function resolveTeamEventTargets(
+  player: Player,
+  event: EventDef,
+): Partial<Record<TeamIdentity, Teammate>> | null {
+  const candidates = (identity: TeamIdentity) => (player.roster ?? [])
+    .filter((tm) => teammateHasIdentity(player, tm, identity))
+    .sort((a, b) => Number(b.visibleIdentity === identity) - Number(a.visibleIdentity === identity));
+  for (const choice of event.choices) {
+    for (const outcome of [choice.success, choice.failure]) {
+      const first = outcome.effects?.targetIdentity;
+      const second = outcome.effects?.opposingTargetIdentity;
+      if (!first || !second) continue;
+      if (first === second) return null;
+      const others = candidates(second);
+      // If the only star is also the first caller, try the other callers.
+      for (const target of candidates(first)) {
+        const opponent = others.find((tm) => tm.id !== target.id);
+        if (opponent) return { [first]: target, [second]: opponent };
+      }
+      return null;
+    }
+  }
+  return {};
 }
 
 export function applyTargetTeammateChemistryDelta(
   player: Player,
   identity: TeamIdentity | undefined,
   delta: number | undefined,
+  selected?: Teammate,
 ): { player: Player; passiveEffect?: string } {
   if (!player.roster || !identity || typeof delta !== 'number' || delta === 0) {
     return { player };
   }
 
-  const target = findTeammateByIdentity(player, identity);
+  const target = selected ?? findTeammateByIdentity(player, identity);
   if (!target) return { player };
 
   return {
@@ -479,11 +491,10 @@ export function settleSalaryOnDeparture(player: Player): number {
   const settlement = Math.floor(
     (player.team.monthlySalary * weeksServed) / player.salaryTracker.payCycle,
   );
-  if (settlement > 0) {
-    applyMoneyTransaction(player, settlement);
-  }
+  const credited = settlement > 0 ? applyMoneyTransaction(player, settlement) : 0;
   player.salaryTracker = null;
-  return settlement;
+  if (credited) recordCash(player, 'pay', credited);
+  return credited;
 }
 
 export function applyTeamPractice(
@@ -528,9 +539,11 @@ export function applyTeamPractice(
   const chemistryDelta = (check.success ? 4 : 1) + sumTeamComboEffect(teamCombos, 'chemistryDelta');
   const nextRoster = [...roster];
   nextRoster[targetIndex] = adjustTeammateChemistry(
-    applyTeammateGrowth(target, primaryStat, growth),
+    applyTeammateGrowth(target, primaryStat, Math.round(growth * 10) / 10, session),
     chemistryDelta,
   );
+  const capped = nextRoster[targetIndex]!.stats[primaryStat] === target.stats[primaryStat];
+  const chemistryGain = nextRoster[targetIndex]!.chemistry! - (target.chemistry ?? 50);
 
   const volatile = player.volatile ?? { feel: 0, tilt: 0, fatigue: 0 };
   const fatigueDelta = Math.round((check.success ? 12 : 10) * (profile?.managementModifiers.fatigueMultiplier ?? 1))
@@ -563,12 +576,15 @@ export function applyTeamPractice(
       success: check.success,
       roll: check.roll,
       dc: check.dc,
-      narrative: check.success
+      narrative: capped
+        ? `${target.name}的${primaryStatLabel}已达成长上限，这次加练主要练习了配合。`
+        : check.success
         ? `你和 ${target.name} 把几个配合细节练顺了，对方的${primaryStatLabel}有了小幅提升。`
         : `你和 ${target.name} 练得有些拧巴，身体消耗不少，真正沉淀下来的东西有限。`,
       effects: [
-        check.success ? `${target.name}${primaryStatLabel}小幅提升` : `${target.name}训练收益有限`,
-        `${target.name}队友默契 +${chemistryDelta}`,
+        capped ? `${target.name}${primaryStatLabel}已达成长上限`
+          : check.success ? `${target.name}${primaryStatLabel}小幅提升` : `${target.name}训练收益有限`,
+        `${target.name}队友默契 +${chemistryGain}`,
         profile ? `战队风格修正：${profile.rosterStyle}` : '战队风格修正：无',
         trustDelta < 0 ? '队伍信任小幅下降' : '队伍信任不变',
         `疲劳 +${fatigueDelta}`,
@@ -581,7 +597,7 @@ export function applyTeamPractice(
 }
 
 export function applyTeamMeeting(
-  session: GameSession,
+  session: RoutineSession,
 ): { player: Player; result: TeamActionResult } {
   if (session.status !== 'active') throw new Error('session is not active');
   assertNoActiveEventSequence(session);
@@ -675,7 +691,7 @@ export function applyTeamMeeting(
 }
 
 export function applyLockerRoomTalk(
-  session: GameSession,
+  session: RoutineSession,
 ): { player: Player; result: TeamActionResult } {
   if (session.status !== 'active') throw new Error('session is not active');
   assertNoActiveEventSequence(session);
@@ -854,7 +870,7 @@ export function applyRetainCoreTeammate(
 }
 
 export function applyTeamTrainingFocus(
-  session: GameSession,
+  session: RoutineSession,
   focus: string,
 ): { player: Player; result: TeamActionResult } {
   if (session.status !== 'active') throw new Error('session is not active');

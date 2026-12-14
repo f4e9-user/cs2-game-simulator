@@ -1,11 +1,12 @@
-import { type Tournament, stageRewardDelta } from '../data/tournaments.js';
+import { type Tournament, stageRewardDelta, stillInStage, winAdvancesStage } from '../data/tournaments.js';
+import { reputationGain } from './economy.js';
 import { PRIZE_SPLIT } from '../data/clubs.js';
 import { getRoleProfile } from '../data/roleProfiles.js';
 import type { Outcome, Player, StatKey } from '../types.js';
 import { CAREER_TIME_EXPERIENCE_RAW, SERIES_MAP_FATIGUE_SCALE } from './constants.js';
 import { applyCareerExperienceGrowth, clampStats, resolveChoice } from './resolver.js';
-import { applyMoneyDeltaToStats } from './money.js';
-import { type MatchSimResult } from './matchSimulator.js';
+import { applyMoneyDeltaToStats, roundMoney } from './money.js';
+import { deriveEnemyPower, matchScoreLine, type MatchSimResult } from './matchSimulator.js';
 import { type TournamentMapResult, type TournamentSeriesContext } from './tournamentSeries.js';
 
 interface MatchReward {
@@ -30,17 +31,26 @@ export function buildMatchResolveResult(
   const isFinal = stageIdx >= t.bracket.length - 1;
   const r = t.reward;
   const stage = t.bracket[stageIdx]!;
-  const lossShare = stage.rewardShareOnEarlyExit;
+  const groupRound = player.pendingMatch?.groupRound;
+  const advances = winAdvancesStage(groupRound);
+  const stays = !won && stillInStage(t, stageIdx, player.pendingMatch?.stageLosses, groupRound);
+  const lossShare = stays ? 0 : stage.rewardShareOnEarlyExit;
 
   const winReward: MatchReward = isFinal
     ? { money: r.money, experience: r.experience }
-    : { money: Math.max(0, Math.floor(r.money / 4)), experience: Math.max(1, Math.floor(r.experience / 4)) };
+    : { money: advances ? Math.max(0, Math.floor(r.money / 4)) : 0, experience: Math.max(1, Math.floor(r.experience / 4)) };
   const lossReward: MatchReward = {
     money: Math.max(0, Math.floor(r.money * lossShare)),
-    experience: Math.max(1, Math.floor(r.experience * lossShare)),
+    experience: Math.max(1, Math.floor(r.experience * stage.rewardShareOnEarlyExit)),
   };
-  const winFame = isFinal ? r.fame : Math.floor(r.fame / 5);
-  const lossFame = Math.floor(r.fame * lossShare);
+  // Each advancement unlocks a share of the same placement award.
+  // A long bracket must still reserve an award for winning the final.
+  const advanceFame = Math.floor(r.fame / Math.max(5, t.bracket.length + 1));
+  // Major groups occupy two calendar stages, but award one qualification.
+  const previousAdvances = groupRound && t.tier === 'major' ? Math.max(0, stageIdx - 1) : stageIdx;
+  const alreadyAwarded = advanceFame * previousAdvances;
+  const winFame = isFinal ? Math.max(0, r.fame - alreadyAwarded) : advances ? advanceFame : 0;
+  const lossFame = Math.max(0, Math.floor(r.fame * lossShare) - alreadyAwarded);
   const winStressDelta = isFinal ? (r.stressDelta ?? 0) * 5 : 0;
   const lossStressDelta = ((r.stressDelta ?? 1) + 2) * 5;
   const matchStressMultiplier = (player.buffs ?? [])
@@ -57,22 +67,32 @@ export function buildMatchResolveResult(
       Math.floor(resolveRoleMatchBonus(roleProfile.matchContributions.primary) / 2)
     : 0;
 
-  const playerShare = player.team
-    ? (PRIZE_SPLIT[player.team.tier] ?? 1.0)
-    : 1.0;
-  const rawMoney = won ? (winReward.money ?? 0) : (lossReward.money ?? 0);
-  const moneyDelta = player.team && playerShare < 1.0
-    ? Math.round(rawMoney * playerShare)
-    : rawMoney;
+  // Split the stage award once, at the series receipt. Individual bonuses
+  // and the amateur team's operating funds are separate from match prizes.
+  const rawMoney = won ? winReward.money : lossReward.money;
+  const payment = player.team ? Math.round(rawMoney * (PRIZE_SPLIT[player.team.tier] ?? 1))
+    : player.amateur ? roundMoney(rawMoney / 5) : rawMoney;
 
   const careerExperienceRaw = won ? (winReward.experience ?? 0) : (lossReward.experience ?? 0);
-  let nextStats = { ...player.stats };
-  nextStats = applyMoneyDeltaToStats(nextStats, moneyDelta);
+  let nextStats = applyMoneyDeltaToStats(player.stats, payment);
+  const moneyDelta = roundMoney(nextStats.money - player.stats.money);
 
   let growthApplied = 0;
   let growthKey: StatKey | undefined;
   if (careerExperienceRaw > 0) {
-    const res = applyCareerExperienceGrowth(nextStats, careerExperienceRaw, player.age);
+    const growthMultiplier = (player.buffs ?? [])
+      .filter((buff) =>
+        buff.remainingUses > 0 &&
+        (buff.actionTag === 'match' || buff.actionTag === 'all') &&
+        (!buff.growthKey || buff.growthKey === 'experience') &&
+        ((buff.growthMultiplier ?? buff.multiplier) !== undefined)
+      )
+      .reduce((acc, buff) => acc * (buff.growthMultiplier ?? buff.multiplier ?? 1), 1);
+    // Count a series once. A long final must not award several seasons of experience.
+    const learning = player.development
+      ? Math.min(0.54, 0.14 + careerExperienceRaw * 0.065) * (player.development.plan === 'compete' ? 1.25 : 1)
+      : careerExperienceRaw;
+    const res = applyCareerExperienceGrowth(nextStats, learning, player.age, growthMultiplier);
     nextStats = res.stats;
     growthKey = 'experience';
   }
@@ -93,7 +113,7 @@ export function buildMatchResolveResult(
       stress: Math.round((won ? winStressDelta : lossStressDelta) * matchStressMultiplier),
     },
     resourceDelta: {
-      fame: won ? winFame : lossFame,
+      fame: reputationGain(player.fame, won ? winFame : lossFame, t.progressionTier, isFinal, won),
     },
     tags: {
       add: tagAdds,
@@ -105,7 +125,12 @@ export function buildMatchResolveResult(
   };
 
   const effectiveDiff = t.baseDifficulty + stage.difficultyBonus;
-  const enemyAimProxy = Math.max(20, Math.min(90, 25 + effectiveDiff * 8));
+  const enemyAimProxy = Math.round(deriveEnemyPower({
+    progressionTier: t.progressionTier,
+    stageIndex: stageIdx,
+    effectiveDifficulty: effectiveDiff,
+    opponent: player.pendingMatch?.opponent,
+  }));
 
   return {
     success: won,
@@ -124,6 +149,7 @@ export function buildMatchResolveResult(
     tiltDelta: sim.tiltDelta,
     fatigueDelta: sim.fatigueDelta,
     moneyDelta,
+    ...(!player.team && player.amateur && rawMoney > 0 ? { amateurPrize: rawMoney } : {}),
     growthApplied,
     growthKey,
   };
@@ -237,11 +263,7 @@ export function aggregateSeriesMatchResult(
   }
   const won = context.playerMapWins > context.opponentMapWins;
   const seriesWinBonus = won ? 0.02 : -0.02;
-  const sweepBonus =
-    (won && context.playerMapWins >= 2 && context.opponentMapWins === 0) ||
-    (!won && context.opponentMapWins >= 2 && context.playerMapWins === 0)
-      ? 0.03
-      : 0;
+  const sweepBonus = won && context.playerMapWins >= 2 && context.opponentMapWins === 0 ? 0.03 : 0;
   return {
     won,
     kills: totals.kills,
@@ -255,8 +277,8 @@ export function aggregateSeriesMatchResult(
     tiltDelta: won ? 0 : 1,
     fatigueDelta: 0,
     winProb: won ? 1 : 0,
-    summary: `系列赛${won ? '获胜' : '失利'}，总比分 ${context.playerMapWins}-${context.opponentMapWins}。` +
-      maps.map((map, index) => ` Map${index + 1} ${map.mapName} ${map.teamScore}:${map.enemyScore}`).join('；'),
+    summary: `本轮系列赛，你们${matchScoreLine(context.playerMapWins, context.opponentMapWins, won, player.pendingMatch?.opponent?.name)}` +
+      maps.map((map, index) => `第 ${index + 1} 图 ${map.mapName} ${map.teamScore}:${map.enemyScore}`).join('，') + '。',
   };
 }
 
@@ -265,6 +287,7 @@ export function matchSimToTournamentMapResult(mapNumber: number, mapName: string
     mapNumber,
     mapName,
     won: sim.won,
+    roundCall: sim.roundCall,
     teamScore: sim.teamScore,
     enemyScore: sim.enemyScore,
     kills: sim.kills,
@@ -283,23 +306,27 @@ export function applyForcedMatchResult(sim: MatchSimResult, forcedResult: 'win' 
     };
   }
 
-  if (forcedResult === 'win') {
-    return {
-      ...sim,
-      won: true,
-      teamScore: Math.max(13, sim.teamScore),
-      enemyScore: Math.min(12, sim.enemyScore),
-      summary: `调试强制胜利：${sim.summary}`,
-    };
-  }
-
+  // A forced reversal must not retain the original winner or score in the text.
+  const won = forcedResult === 'win';
+  const teamScore = won ? Math.max(13, sim.teamScore) : Math.min(12, sim.teamScore);
+  const enemyScore = won ? Math.min(12, sim.enemyScore) : Math.max(13, sim.enemyScore);
   return {
     ...sim,
-    won: false,
-    teamScore: Math.min(12, sim.teamScore),
-    enemyScore: Math.max(13, sim.enemyScore),
-    summary: `调试强制失利：${sim.summary}`,
+    won,
+    teamScore,
+    enemyScore,
+    summary: `调试强制${won ? '胜利' : '失利'}。你们${matchScoreLine(teamScore, enemyScore, won, sim.opponentName)}`,
   };
+}
+
+export function describeMatchTrust(roleDelta: number, resultDelta: number, won: boolean, forfeited: boolean): string | undefined {
+  const signed = (n: number) => n > 0 ? `+${n}` : String(n);
+  const result = forfeited ? '退赛' : won ? '比赛获胜' : '比赛失利';
+  if (!roleDelta && !resultDelta) return undefined;
+  if (!roleDelta) return `${result} · 队伍信任 ${signed(resultDelta)}`;
+  if (!resultDelta) return `位置贡献 · 队伍信任 ${signed(roleDelta)}`;
+  const net = roleDelta + resultDelta;
+  return `队伍信任${net ? ` ${signed(net)}` : '不变'}（位置贡献 ${signed(roleDelta)}，${result} ${signed(resultDelta)}）`;
 }
 
 export { stageRewardDelta, CAREER_TIME_EXPERIENCE_RAW };

@@ -1,7 +1,11 @@
 'use client';
 
+import { dateLabel, shortDate } from '../../../shared/calendar';
+import { amateurTravelLabel, type AmateurTravel } from '../../../shared/amateurTravel';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { canWithdrawTournament, withdrawalPenalties } from '../../../shared/tournamentWithdrawal';
+import { TIER_LABELS } from '@/lib/clubApplication';
 import { useGameStore } from '@/store/gameStore';
 import type { CareerInsight, PendingMatch, Player, Tournament } from '@/lib/types';
 import type { ClubTier } from '@/lib/types';
@@ -10,14 +14,10 @@ import {
   describeTournamentExp,
   describeTournamentFame,
   describeTournamentStress,
+  formatMoney,
+  localizeMoney,
 } from '@/lib/format';
 
-const TIER_LABELS: Record<ClubTier, string> = {
-  youth: '青训',
-  'semi-pro': '二线',
-  pro: '职业',
-  top: '豪门',
-};
 
 const PROGRESSION_LABELS: Record<string, string> = {
   c: 'C级',
@@ -130,13 +130,11 @@ function deriveTeamChemistry(roster: Player['roster'], teamTrust: number): numbe
   return Math.max(0, Math.min(100, Math.round(weighted - trustPenalty)));
 }
 
-function teamPowerLabel(player: Player, pendingMatch?: PendingMatch | null): MatchPreviewItem {
+function teamPowerLabel(player: Player): MatchPreviewItem {
   if (!player.team) {
-    const tier = pendingMatch?.progressionTier ?? pendingMatch?.tier;
-    const text = tier === 'c' || tier === 'b'
-      ? '临时队参赛，没有固定阵容加成'
-      : '临时队参赛，缺少固定阵容支撑';
-    return { label: '队伍', text, tone: 'neutral' };
+    const team = player.amateur;
+    if (!team) return { label: '阵容', text: '报名需要五名队员', tone: 'neutral' };
+    return { label: '业余队', text: `${team.name} · 默契 ${team.cohesion}/100`, tone: 'neutral' };
   }
   const roster = player.roster ?? [];
   if (roster.length === 0) {
@@ -202,12 +200,8 @@ function buildMatchPreview(player: Player, pendingMatch?: PendingMatch | null): 
   else if (mentality <= 7) items.push({ label: '心态', text: '抗压偏弱，逆风局容易变形', tone: 'down' });
   else items.push({ label: '心态', text: '抗压表现正常', tone: 'neutral' });
 
-  if (!player.team) {
-    items.push(teamPowerLabel(player, pendingMatch));
-  }
-
+  items.push(teamPowerLabel(player));
   if (player.team) {
-    items.push(teamPowerLabel(player, pendingMatch));
 
     if (trust >= 65) items.push({ label: '队伍信任', text: '较高，默契发挥更稳定', tone: 'up' });
     else if (trust <= 15) items.push({ label: '队伍信任', text: '危机，会压低队伍默契发挥', tone: 'down' });
@@ -232,6 +226,30 @@ function buildMatchPreview(player: Player, pendingMatch?: PendingMatch | null): 
   return items;
 }
 
+// Prices come from the calendar, or the receipt on an existing booking.
+// Legacy receipts have just the amount paid, so do not re-price those.
+export function AmateurEntryCost({ quote, paid }: { quote?: AmateurTravel; paid?: number }) {
+  const total = paid ?? quote?.total;
+  if (!total) return null;
+  return (
+    <div className="schedule-block-detail" style={{ overflowWrap: 'anywhere' }}>
+      <b style={{ color: 'var(--text)' }}>
+        {paid != null ? '队费已付' : '五人合计'} {formatMoney(total)}
+      </b>
+      {quote && <>
+        <div>{amateurTravelLabel(quote)}{quote.kind === 'online' && ' · 免差旅费'}</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1px 10px' }}>
+          <span>报名 {formatMoney(quote.entry)}</span>
+          {quote.kind !== 'online' && <>
+            <span>交通 {formatMoney(quote.transport)}</span>
+            <span>住宿 {formatMoney(quote.lodging)}</span>
+          </>}
+        </div>
+      </>}
+    </div>
+  );
+}
+
 export function PreMatchPreview({
   player,
   pendingMatch,
@@ -245,6 +263,10 @@ export function PreMatchPreview({
   return (
     <div className="pre-match-preview">
       <div className="pre-match-preview-title">{title}</div>
+      {!player.team && player.amateur && !!pendingMatch?.amateurFeePaid && (
+        <AmateurEntryCost quote={pendingMatch.amateurTravel} paid={pendingMatch.amateurFeePaid} />
+      )}
+      {pendingMatch?.rivalry && <div className="pre-match-rivalry">{pendingMatch.rivalry}</div>}
       <div className="pre-match-preview-grid">
         {preview.map((item) => (
           <div key={item.label} className={`pre-match-preview-item ${item.tone}`}>
@@ -259,16 +281,16 @@ export function PreMatchPreview({
 
 // Keep in sync with qualificationRewards / qualificationMilestones in tournaments.ts
 const QUALIFICATION_OVERVIEW = [
-  'C赛：新人公开生态，夺冠可拿 B级种子资格',
+  'C 级公开赛需五人报名，夺冠可拿 B 级种子资格。',
   'B赛：公开B赛需 B级种子；青训B赛走战队体系',
-  'B赛：夺冠可拿 A级公开预选门票，打通青训到二线入口',
-  'A级：A公开预选 -> A正赛 -> 品牌S赛资格',
+  'B赛：夺冠可拿 A级公开预选门票，打通青训到半职业的通道',
+  'A 级公开预选获得的正赛门票归原队。业余队也可凭票参加 A 级正赛，仍需满足声望和 VRS 要求。',
   'IEM：A赛 -> IEM公开预选 -> IEM正赛 / IEM Major',
   'BLAST：A赛 -> BLAST封闭预选 -> BLAST正赛',
   'PGL：A赛 -> PGL公开预选 -> PGL封闭预选 -> PGL Major',
   'EPL / EWC / FISSURE / StarSeries / CAC：当前仍以直邀和积分为主',
   '预选票跟人走；主赛资格跟队走，离队会失去战队资格',
-  '资格门票从获得时起约 48 周内有效，报名消耗后本次赛事不受后续过期影响',
+  '资格门票从获得时起约一年内有效，报名消耗后本次赛事不受后续过期影响',
 ];
 
 function teamReqMet(team: Player['team'], req: ClubTier | null): boolean {
@@ -307,7 +329,7 @@ export function MatchPanel({ sessionId, player, insight, onPlayerUpdate }: Props
     return () => {
       cancelled = true;
     };
-  }, [sessionId, player.week, player.year, player.stage, player.fame]);
+  }, [sessionId, player.week, player.year, player.day, player.stage, player.fame, player.amateur?.id]);
 
   const signup = async (tournamentId: string) => {
     setBusyId(tournamentId);
@@ -334,8 +356,6 @@ export function MatchPanel({ sessionId, player, insight, onPlayerUpdate }: Props
       setBusyId(null);
     }
   };
-
-  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
 
   return (
     <div style={{ marginBottom: 6 }}>
@@ -371,15 +391,15 @@ export function MatchPanel({ sessionId, player, insight, onPlayerUpdate }: Props
 
       {insight?.opportunities && insight.opportunities.length > 0 && (
         <div className="tourney-future-block">
-          <div className="tourney-future-title">未来 12 周赛程</div>
+          <div className="tourney-future-title">近期赛程</div>
           <div className="tourney-future-list">
             {insight.opportunities.slice(0, 12).map((opportunity) => (
               <div key={opportunity.id} className="tourney-future-row">
-                <span className="tourney-future-week">第 {opportunity.week} 周</span>
+                <span className="tourney-future-week">{shortDate(opportunity.year ?? player.year, opportunity.week, opportunity.day)}</span>
                 <span className="tourney-future-tier">{opportunity.tier}</span>
                 <span className="tourney-future-name">{opportunity.name}</span>
                 <span className={`tourney-future-status ${opportunity.available === false ? 'locked' : 'open'}`}>
-                  {opportunity.available === false ? opportunity.status : '可报名'}
+                  {opportunity.status ?? (opportunity.available === false ? '无法报名' : '可报名')}
                 </span>
               </div>
             ))}
@@ -393,9 +413,6 @@ export function MatchPanel({ sessionId, player, insight, onPlayerUpdate }: Props
           player={player}
           onWithdraw={withdraw}
           busy={busyId === 'withdraw'}
-          confirmWithdraw={confirmWithdraw}
-          setConfirmWithdraw={setConfirmWithdraw}
-          stage={player.stage}
         />
       ) : loading ? (
         <div style={{ padding: '6px 2px', fontSize: 11, color: 'var(--fg-3)' }}>
@@ -403,7 +420,7 @@ export function MatchPanel({ sessionId, player, insight, onPlayerUpdate }: Props
         </div>
       ) : open.length === 0 ? (
         <div style={{ padding: '6px 2px', fontSize: 11, color: 'var(--fg-3)' }}>
-          本周无可报名赛事
+          {!player.team && !player.amateur ? '去「战队」组建或加入五人队，再来报名公开赛。' : '本周无可报名赛事'}
         </div>
       ) : (
         open.map((t) => (
@@ -411,6 +428,10 @@ export function MatchPanel({ sessionId, player, insight, onPlayerUpdate }: Props
             key={t.id}
             t={t}
             team={player.team}
+            amateur={!player.team && !!player.amateur}
+            quote={!player.team && player.amateur ? insight?.calendarBlocks?.find(block =>
+              block.kind === 'opportunity' && block.tournamentId === t.id && block.week === player.week
+            )?.amateurTravel : undefined}
             playerPoints={leaderboard.find((row) => row.isPlayer)?.points ?? 0}
             qualificationSlots={player.qualificationSlots ?? {}}
             teamQualificationSlots={player.teamQualificationSlots ?? {}}
@@ -434,66 +455,58 @@ function PendingMatchCard({
   player,
   onWithdraw,
   busy,
-  confirmWithdraw,
-  setConfirmWithdraw,
-  stage,
 }: {
   pm: PendingMatch;
   player: Player;
   onWithdraw: () => void;
   busy: boolean;
-  confirmWithdraw: boolean;
-  setConfirmWithdraw: (v: boolean) => void;
-  stage: string;
 }) {
-  const hasContract = ['second', 'pro'].includes(stage);
   return (
     <div className="pending-match-card">
       <div className="pending-match-name">{pm.displayName ?? pm.name}</div>
       <div className="pending-match-meta">
-        Y{pm.resolveYear} W{pm.resolveWeek} · {PROGRESSION_LABELS[pm.progressionTier ?? ''] ?? pm.tier} · {ENTRY_LABELS[pm.entryType ?? ''] ?? '正赛'} · 阶段 {pm.stageIndex + 1}
+        {dateLabel(pm.resolveYear, pm.resolveWeek, pm.resolveDay)} · {PROGRESSION_LABELS[pm.progressionTier ?? ''] ?? pm.tier} · {ENTRY_LABELS[pm.entryType ?? ''] ?? '正赛'} · 阶段 {pm.stageIndex + 1}
       </div>
       <PreMatchPreview player={player} pendingMatch={pm} />
-      {confirmWithdraw ? (
-        <div className="withdraw-confirm">
-          <div className="withdraw-warning">弃赛后果：</div>
-          <div className="withdraw-penalties">
-            <span className="chip chip-down">压力 +25</span>
-            <span className="chip chip-down">名气 -10</span>
-            {hasContract && <span className="chip chip-down">资金 -30K</span>}
-            <span className="chip chip-down">弃赛标记</span>
-          </div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-            <button
-              type="button"
-              className="ghost-button"
-              style={{ fontSize: 10, padding: '2px 8px', flex: 1 }}
-              onClick={() => setConfirmWithdraw(false)}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="ghost-button"
-              disabled={busy}
-              onClick={onWithdraw}
-              style={{ fontSize: 10, padding: '2px 8px', color: 'var(--danger)', borderColor: 'var(--danger)', flex: 1 }}
-            >
-              {busy ? '弃赛中…' : '确认弃赛'}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <button
-          type="button"
-          className="ghost-button"
-          disabled={busy}
-          onClick={() => setConfirmWithdraw(true)}
-          style={{ fontSize: 11, padding: '3px 8px' }}
-        >
-          弃赛
-        </button>
+      <TournamentWithdrawal key={pm.tournamentId} player={player} onWithdraw={onWithdraw} busy={busy} />
+    </div>
+  );
+}
+
+export function TournamentWithdrawal({ player, onWithdraw, busy }: {
+  player: Player;
+  onWithdraw: () => void;
+  busy: boolean;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const instance = useGameStore((state) => state.activeTournamentInstance);
+  const history = useGameStore((state) => state.history);
+  if (!canWithdrawTournament(player, instance, history)) return null;
+  if (!confirm) return (
+    <button type="button" className="ghost-button" disabled={busy} onClick={() => setConfirm(true)}>
+      退赛
+    </button>
+  );
+  const { labels } = withdrawalPenalties(player);
+  return (
+    <div className="withdraw-confirm" role="group" aria-label="确认退赛">
+      <div className="withdraw-warning">确认退出本次赛事？退赛后将释放参赛名额。</div>
+      {!player.team && player.amateur && !!player.pendingMatch?.amateurFeePaid && <div className="schedule-list-meta">
+        {player.pendingMatch.amateurTravel?.kind === 'online' ? '报名费' : '报名及差旅费'} {formatMoney(player.pendingMatch.amateurFeePaid)} 将全额退回业余队公账。
+      </div>}
+      <div className="withdraw-penalties">
+        {labels.map((label) => <span key={label} className="chip chip-down">{localizeMoney(label)}</span>)}
+        <span className="chip chip-down">近期弃赛标记</span>
+      </div>
+      {player.pendingMatch?.qualificationSlotUsed && (
+        <div className="schedule-list-meta">符合退还条件的资格票将保留原有效期。</div>
       )}
+      <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+        <button type="button" className="ghost-button" disabled={busy} onClick={() => setConfirm(false)}>取消</button>
+        <button type="button" className="ghost-button" disabled={busy} onClick={onWithdraw} style={{ color: 'var(--danger)' }}>
+          {busy ? '退赛中…' : '确认退赛'}
+        </button>
+      </div>
     </div>
   );
 }
@@ -536,6 +549,8 @@ function hasRankBypassVrs(team: Player['team'], tournament: Tournament, playerPo
 function TournamentCard({
   t,
   team,
+  amateur,
+  quote,
   playerPoints,
   qualificationSlots,
   teamQualificationSlots,
@@ -544,6 +559,8 @@ function TournamentCard({
 }: {
   t: Tournament;
   team: Player['team'];
+  amateur: boolean;
+  quote?: AmateurTravel;
   playerPoints: number;
   qualificationSlots: Record<string, number>;
   teamQualificationSlots: Record<string, number>;
@@ -555,7 +572,7 @@ function TournamentCard({
   const needsTicket = !!t.qualificationTargets?.length;
   const hasTicket = hasQualTicket(t.qualificationTargets, qualificationSlots, teamQualificationSlots);
   const rankBypass = hasRankBypassVrs(team, t, playerPoints);
-  const teamOk = teamReqMet(team, teamReq) || (teamReq !== null && rankBypass);
+  const teamOk = amateur || (!!team && (teamReqMet(team, teamReq) || rankBypass));
   const canEnter = teamOk && (!needsTicket || hasTicket || rankBypass);
   const entryLabel = t.entryType === 'direct_signup' && teamReq
     ? '战队报名'
@@ -581,7 +598,7 @@ function TournamentCard({
       <div style={{ fontSize: 10, color: 'var(--fg-3)', marginBottom: 4 }}>
         {t.brand} · {entryLabel}
       </div>
-      {teamReq && (
+      {teamReq && !amateur && (
         <div style={{ fontSize: 10, color: canEnter ? 'var(--up)' : 'var(--danger)', marginBottom: 4 }}>
           {canEnter
             ? rankBypass
@@ -612,7 +629,7 @@ function TournamentCard({
         </div>
       )}
       <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', marginBottom: 6 }}>
-        <span className="chip chip-up">{describeTournamentMoney(r.money)}</span>
+        <span className="chip chip-up">{amateur ? '全队' : ''}{describeTournamentMoney(r.money)}</span>
         <span className="chip chip-up">{describeTournamentExp(r.experience)}</span>
         <span className="chip chip-up">{describeTournamentFame(r.fame)}</span>
         {r.stressDelta !== undefined && r.stressDelta > 0 && (
@@ -620,10 +637,11 @@ function TournamentCard({
         )}
         <span className="chip chip-neu">难度 {t.difficulty}</span>
       </div>
+      {amateur && <AmateurEntryCost quote={quote} />}
       <div className="tourney-footer">
         {t.fameRequired !== undefined && (
           <span style={{ fontSize: 10, color: 'var(--fg-2)' }}>
-            名气≥{t.fameRequired}
+            声望≥{t.fameRequired}
           </span>
         )}
         <button

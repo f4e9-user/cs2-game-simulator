@@ -85,6 +85,7 @@ export function createAiSequenceFromEvent(
 export function restoreTournamentSeriesSequenceFromEvent(
   currentEventId: string,
   player: Player,
+  vetoMaps?: string[],
 ): NonNullable<GameSession['activeEventSequence']> | null {
   const mapMatch = /^tournament-series-(.+)-(\d+)-map-(\d+)$/.exec(currentEventId);
   const breakMatch = /^tournament-series-(.+)-(\d+)-break-(\d+)$/.exec(currentEventId);
@@ -102,6 +103,7 @@ export function restoreTournamentSeriesSequenceFromEvent(
     tournament,
     stageIndex,
     matchBuffsForScope(player.buffs ?? [], 'series'),
+    vetoMaps,
   );
   // 按事件 id 直接定位步骤索引：map 与 break 交错后，map-N 不再固定在 N-1，
   // 用 findIndex 比硬算偏移更稳健，也天然支持中场（break）步骤的还原。

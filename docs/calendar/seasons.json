@@ -1,0 +1,66 @@
+[
+  {
+    "seed": 8,
+    "days": 365,
+    "results": 56,
+    "changes": [
+      {
+        "id": "y1-b-11",
+        "year": 1,
+        "week": 26,
+        "day": 4,
+        "originalWeek": 28,
+        "reason": "主赞助商退出，主办方未能补齐赛事预算",
+        "kind": "cancelled"
+      }
+    ],
+    "elo": 2098,
+    "invites": [
+      {
+        "date": "2026年10月1日",
+        "clubName": "华光电竞",
+        "tier": "semi-pro",
+        "games": 110,
+        "elo": 1954
+      }
+    ]
+  },
+  {
+    "seed": 9,
+    "days": 365,
+    "results": 57,
+    "changes": [
+      {
+        "id": "y1-b-11",
+        "year": 1,
+        "week": 26,
+        "day": 4,
+        "originalWeek": 28,
+        "reason": "赛事平台需要紧急维护，主办方调整了比赛档期",
+        "kind": "postponed",
+        "newWeek": 29
+      }
+    ],
+    "elo": 1735,
+    "invites": []
+  },
+  {
+    "seed": 10,
+    "days": 365,
+    "results": 57,
+    "changes": [
+      {
+        "id": "y1-b-main-04",
+        "year": 1,
+        "week": 41,
+        "day": 4,
+        "originalWeek": 43,
+        "reason": "赛事平台需要紧急维护，主办方调整了比赛档期",
+        "kind": "postponed",
+        "newWeek": 44
+      }
+    ],
+    "elo": 1631,
+    "invites": []
+  }
+]

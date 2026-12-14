@@ -1,3 +1,4 @@
+import { seasonStart } from '../../../shared/calendar.js';
 import type { ClubTier, GameSession, Player, Stage, StagePressureState, TournamentTier } from '../types.js';
 import { getTournament } from '../data/tournaments.js';
 import { STAGE_ORDER } from './constants.js';
@@ -24,50 +25,60 @@ function stageRank(stage: Stage): number {
   return STAGE_ORDER.indexOf(stage);
 }
 
-function tournamentIdFromEventId(eventId: string): string | null {
-  const match = /^tournament-(.+)--\d+$/.exec(eventId);
-  return match?.[1] ?? null;
+function tournamentStageFromEventId(eventId: string, matchDay?: number) {
+  const match = /^tournament-(.+)--(\d+)$/.exec(eventId) ?? /^tourney-injury-(.+)-(\d+)$/.exec(eventId);
+  if (!match) return;
+  const tournament = getTournament(match[1]!);
+  if (!tournament) return;
+  const stageIndex = Number(match[2]);
+  // A Major group spans two calendar stages. The old weekly S-class format
+  // used index 1 for its group, where new draws have a quarterfinal.
+  const group = (tournament.bracket[stageIndex]?.eliminationLosses ?? 1) > 1;
+  const legacyGroup = !matchDay && tournament.tier === 's-class' && stageIndex === 1;
+  return { tournament, earlyStage: stageIndex === 0 || group || legacyGroup };
 }
 
-function seasonRoundRange(season: number): { startExclusive: number; endInclusive: number } {
+function seasonRoundRange(season: number, player: Player): { startExclusive: number; endInclusive: number } {
   return {
-    startExclusive: Math.max(0, (season - 1) * 48),
-    endInclusive: season * 48,
+    startExclusive: seasonStart(season, player),
+    endInclusive: seasonStart(season + 1, player),
   };
 }
 
-function currentSeasonTournamentResults(session: GameSession, season: number): Array<{ tier: TournamentTier; success: boolean; stageIndex: number }> {
-  const range = seasonRoundRange(season);
-  const out: Array<{ tier: TournamentTier; success: boolean; stageIndex: number }> = [];
-  for (const result of session.history) {
-    const round = result.round ?? 0;
-    if (round <= range.startExclusive || round > range.endInclusive) continue;
-    const tournamentId = tournamentIdFromEventId(result.eventId);
-    if (!tournamentId) continue;
-    const tournament = getTournament(tournamentId);
-    if (!tournament) continue;
-    const stageIndex = Number(/^tournament-.+--(\d+)$/.exec(result.eventId)?.[1] ?? 0);
-    out.push({ tier: tournament.tier, success: result.success, stageIndex });
-  }
-  return out;
-}
-
 function hasSeasonDeepResult(session: GameSession, season: number, tiers: TournamentTier[]): boolean {
-  return currentSeasonTournamentResults(session, season)
-    .some((result) => tiers.includes(result.tier) && (result.success || result.stageIndex > 0));
+  const range = seasonRoundRange(season, session.player);
+  const groupWins = new Set<string>();
+  return session.history.some((result) => {
+    const round = result.playedRound ?? result.round ?? 0;
+    if (round <= range.startExclusive || round > range.endInclusive || result.choiceId === 'forfeit-injury') return false;
+    const stage = tournamentStageFromEventId(result.eventId, result.matchDay);
+    if (!stage || !tiers.includes(stage.tournament.tier)) return false;
+    if (!stage.earlyStage) return true;
+    if (!result.success) return false;
+    if (!result.matchDay || (stage.tournament.tier !== 'major' && stage.tournament.tier !== 's-class')) return true;
+    // A single GSL win still allows a group exit at 1–2.
+    if (groupWins.has(stage.tournament.id)) return true;
+    groupWins.add(stage.tournament.id);
+    return false;
+  });
 }
 
 function recentHighTierEarlyExitCount(session: GameSession, tiers: TournamentTier[]): number {
-  const recentHighTierResults: boolean[] = [];
+  // Only the last result of each finished tournament determines its exit.
+  const seen = new Set<string>();
+  let completed = 0;
+  let earlyExits = 0;
   for (const result of [...session.history].reverse()) {
-    const tournamentId = tournamentIdFromEventId(result.eventId ?? '');
-    if (!tournamentId) continue;
-    const tournament = getTournament(tournamentId);
-    if (!tournament || !tiers.includes(tournament.tier)) continue;
-    recentHighTierResults.push(!result.success);
-    if (recentHighTierResults.length >= 4) break;
+    const stage = tournamentStageFromEventId(result.eventId, result.matchDay);
+    if (!stage || !tiers.includes(stage.tournament.tier)) continue;
+    const id = stage.tournament.id;
+    if (seen.has(id) || id === session.player.pendingMatch?.tournamentId) continue;
+    seen.add(id);
+    if (result.choiceId === 'forfeit-injury') continue;
+    if (!result.success && stage.earlyStage) earlyExits += 1;
+    if (++completed >= 4) break;
   }
-  return recentHighTierResults.filter(Boolean).length;
+  return earlyExits;
 }
 
 export function minimumStageForTeamTier(teamTier: ClubTier): Stage {

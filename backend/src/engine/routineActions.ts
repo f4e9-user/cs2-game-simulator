@@ -1,4 +1,5 @@
-import type { ActionResult, GameSession, Player, TeamActionResult } from '../types.js';
+import type { ActionResult, Player, TeamActionResult } from '../types.js';
+import type { RoutineSession } from './phase.js';
 import { applyAction } from './action.js';
 import {
   applyLockerRoomTalk,
@@ -18,7 +19,7 @@ export interface ReplayRoutineActionsResult {
 }
 
 function applyReplayAction(
-  session: GameSession,
+  session: RoutineSession,
   actionId: string,
   aiEventCache?: unknown,
 ): { player: Player; actionResult?: ActionResult; teamActionResult?: TeamActionResult } {
@@ -59,7 +60,7 @@ export function rolloverRoutineActions(player: Player): Player {
 }
 
 export function replayLastWeekRoutineActions(
-  session: GameSession,
+  session: RoutineSession,
   aiEventCache?: unknown,
 ): ReplayRoutineActionsResult {
   const actionIds = session.player.lastWeekRoutineActions ?? [];
@@ -67,7 +68,7 @@ export function replayLastWeekRoutineActions(
     throw new Error('上周没有可重复的行动');
   }
 
-  let workingSession: GameSession = {
+  let workingSession: RoutineSession = {
     ...session,
     phase: 'action',
     currentEvent: null,

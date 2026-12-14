@@ -1,3 +1,4 @@
+import { playerTerms } from '../engine/clubPublic.js';
 import { Hono } from 'hono';
 import { getEventById } from '../data/events/index.js';
 import { buildLeaderboard } from '../data/leaderboard.js';
@@ -489,7 +490,7 @@ app.post('/debug/:sessionId', async (c) => {
   session.updatedAt = new Date().toISOString();
   await storage.sessions.save(finalizeGameSessionCareerSnapshot(session));
 
-  return c.json({ player: session.player, leaderboard: session.leaderboard });
+  return c.json({ player: playerTerms(session.player), leaderboard: session.leaderboard });
 });
 
 app.get('/debug/sessions/:sessionId', async (c) => {

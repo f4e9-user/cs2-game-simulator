@@ -91,6 +91,130 @@ function session(overrides: Partial<Player> = {}): GameSession {
 }
 
 describe('buildCareerInsight', () => {
+  const academy = {
+    clubId: 'club-school-team', name: '校队', tag: 'SCH', region: '本地',
+    tier: 'youth', teamStatus: 'starter', monthlySalary: 10, joinedRound: 4,
+  } as const;
+
+  it.each([47, 48])('stops recommending post-retirement draws in Y12 W%i', (week) => {
+    const base = session({
+      stage: 'pro', fame: 100, year: 12, legacySeasons: 11, week, round: 528 + week - 1,
+      team: { ...academy, tier: 'top' },
+    });
+    const insight = buildCareerInsight(base, 200);
+    expect(insight.opportunities).toEqual([]);
+    expect(insight.milestones[0]).toMatchObject({ id: 'career-closing', category: 'ending' });
+    expect(insight.recommendations[0]?.reason).toContain('首战在退役后');
+    expect(insight.calendarBlocks.some((block) => block.year > 12)).toBe(false);
+    expect(insight.calendarBlocks.some((block) => ['signup', 'preregister'].includes(block.action ?? ''))).toBe(false);
+    expect(insight.calendarBlocks).toContainEqual(expect.objectContaining({
+      tournamentId: 'y12-major-02', status: '首战在退役后', action: 'none',
+    }));
+  });
+
+  it('keeps a first match in the last playable week and its prep advice', () => {
+    const base = session({
+      stage: 'pro', fame: 100, year: 12, legacySeasons: 11, week: 46, day: 5, round: 573,
+      team: { ...academy, tier: 'top' },
+    });
+    const entry = buildCareerInsight(base, 200);
+    expect(entry.opportunities.map((item) => item.tournamentId)).toEqual(['y12-s-main-09']);
+    expect(entry.calendarBlocks).toContainEqual(expect.objectContaining({
+      tournamentId: 'y12-s-main-09', week: 46, action: 'signup',
+    }));
+    base.player.week = 47;
+    base.player.round = 574;
+    base.player.pendingMatch = {
+      tournamentId: 'y12-s-main-09', tier: 's-class', name: 'StarSeries', stageIndex: 1, resolveYear: 12, resolveWeek: 48,
+    };
+    const booked = buildCareerInsight(base, 200);
+    expect(booked.recommendations[0]?.title).toBe('下周有比赛');
+    expect(booked.calendarBlocks).toContainEqual(expect.objectContaining({ kind: 'match', week: 48, year: 12 }));
+  });
+
+  it('warns about a pre-existing post-career draw without changing its results or schedule', () => {
+    const base = session({
+      stage: 'pro', year: 12, legacySeasons: 11, week: 48, round: 575,
+      pendingMatch: {
+        tournamentId: 'y12-s-main-10', tier: 's-class', name: 'Pro League', stageIndex: 0, resolveYear: 13, resolveWeek: 1,
+      },
+    });
+    const before = JSON.stringify(base);
+    const booked = buildCareerInsight(base);
+    expect(booked.recommendations[0]?.reason).toContain('比赛在退役后');
+    expect(booked.calendarBlocks).toContainEqual(expect.objectContaining({ kind: 'commitment', status: '比赛在退役后' }));
+    expect(JSON.stringify(base)).toBe(before);
+  });
+
+  it('plans for the actual booked match and does not suggest signing up again', () => {
+    const base = session({
+      stage: 'youth', team: academy, week: 23, round: 22,
+      pendingMatch: { tournamentId: 'y1-c-04', name: 'Rookie Circuit', tier: 'c', resolveYear: 1, resolveWeek: 24, stageIndex: 0 },
+    });
+    const booked = buildCareerInsight(base);
+    expect(booked.milestones[0]?.nextStep).toMatch(/下周有比赛.*已报名.*Rookie Circuit.*2026年6月11日.*备赛周/);
+    expect(booked.recommendations[0]?.title).toBe('下周有比赛');
+    expect(booked.opportunities).toEqual([]);
+    expect(booked.promotion.ready).toBe(false);
+    expect(booked.calendarBlocks).toContainEqual(expect.objectContaining({ kind: 'match', week: 24 }));
+    base.player.week = 24;
+    base.player.restRounds = 1;
+    const injured = buildCareerInsight(base);
+    expect(injured.recommendations[0]?.expectedBenefit).toContain('申请退赛');
+    expect(injured.recommendations[0]?.actionId).toBeUndefined();
+    expect(injured.milestones[0]?.nextStep).toContain('申请退赛');
+  });
+
+  it('shows a real pre-registration and a later first match, including next year', () => {
+    const base = session({ stage: 'youth', team: academy, week: 52, fame: 2 });
+    const insight = buildCareerInsight(base);
+    expect(insight.opportunities[0]).toMatchObject({ tournamentId: 'y2-b-03', available: true, week: 5 });
+    expect(insight.milestones[0]?.nextStep).toMatch(/预报名.*Open Cup.*2027年1月31日.*2027年2月17日首战/);
+    expect(insight.calendarBlocks).toContainEqual(expect.objectContaining({
+      tournamentId: 'y2-b-03', week: 5, year: 2, action: 'preregister',
+    }));
+    base.player.pendingMatch = {
+      tournamentId: 'y1-b-13', name: 'Late Cup', tier: 'b', resolveYear: 2, resolveWeek: 1, stageIndex: 1,
+    };
+    expect(buildCareerInsight(base).milestones[0]?.nextStep).toMatch(/下周有比赛.*2027年1月1日/);
+  });
+
+  it('offers an eligible lower-tier event when all promotion entries need a ticket', () => {
+    const insight = buildCareerInsight(session({
+      stage: 'second', team: { ...academy, tier: 'semi-pro' }, week: 47, fame: 20,
+    }), 20);
+    expect(insight.opportunities[0]).toMatchObject({ tournamentId: 'y2-b-01', available: true });
+    expect(insight.opportunities).toContainEqual(expect.objectContaining({
+      tournamentId: 'y2-a-open-01', available: false, status: '缺A级公开预选门票',
+    }));
+    expect(insight.milestones[0]?.nextStep).toMatch(/Academy League.*决赛.*A级公开预选门票/);
+    expect(insight.recommendations[0]?.reason).toBe(insight.milestones[0]?.nextStep);
+  });
+
+  it.each([
+    [{ stress: 65 }, 'action-meditation'],
+    [{ stress: 88, actionPoints: 10 }, undefined],
+    [{ tags: ['injury-limited'] }, 'action-rest-day'],
+    [{ tags: ['injury-warning'], actionPoints: 15 }, 'action-meditation'],
+    [{ volatile: { feel: 0, tilt: 0, fatigue: 71 } }, 'action-rest-day'],
+  ] as const)('prioritizes affordable recovery under strain %j', (conditions, expected) => {
+    const base = session({ stage: 'youth', team: academy, ...conditions } as Partial<Player>);
+    const insight = buildCareerInsight(base);
+    expect(insight.recommendations[0]?.actionId).toBe(expected);
+    expect(JSON.stringify([insight.recommendations, insight.milestones])).not.toMatch(/系统训练|action-structured-training|网吧打工/);
+    base.player.pendingApplication = { clubId: 'club-local-wolves', clubName: '本地狼队', appliedRound: 1, responseRound: 3 };
+    expect(buildCareerInsight(base).milestones[0]?.nextStep).not.toContain('系统训练');
+  });
+
+  it('does not send a player already choosing the second event back to the action phase', () => {
+    const base = session({ stage: 'youth', team: academy, stress: 72, week: 32, actionPoints: 10 });
+    base.phase = 'event';
+    const insight = buildCareerInsight(base);
+    expect(insight.milestones[0]?.nextStep).toContain('先完成');
+    expect(JSON.stringify([insight.milestones, insight.recommendations, insight.promotion]))
+      .not.toMatch(/推进到事件阶段|行动面板选择|预报名|本周只剩/);
+  });
+
   it('surfaces current club season goal pressure', () => {
     const insight = buildCareerInsight(session({
       team: {
@@ -136,10 +260,68 @@ describe('buildCareerInsight', () => {
       expect.objectContaining({ id: 'rookie-to-youth', status: 'ready', missing: [] }),
     ]));
     expect(insight.milestones[0]?.progressText).toBe('青训申请资格 1/1');
-    expect(insight.milestones[0]?.nextStep).toContain('战队市场');
+    expect(insight.milestones[0]?.nextStep).toContain('转会市场');
     expect(insight.milestones[0]?.nextStep).toContain('25 AP');
+    expect(insight.recommendations[0]?.reason).toContain('发简历');
     expect(insight.onboarding?.mode).toBe('first_round');
     expect(insight.opportunities[0]?.week).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each([
+    [75, '系统训练'],
+    [15, '冥想静心'],
+    [0, '直接推进'],
+  ] as const)('uses the pending application and %i remaining AP for the next step', (actionPoints, advice) => {
+    const insight = buildCareerInsight(session({
+      actionPoints,
+      pendingApplication: {
+        clubId: 'club-cyber-academy', clubName: '赛博学院', appliedRound: 1, responseRound: 3,
+        path: 'youth-score', result: 'reject',
+      },
+    }));
+    expect(insight.milestones[0]).toMatchObject({
+      title: '等待战队回信', status: 'in_progress', progressText: expect.stringContaining('赛博学院'),
+    });
+    expect(insight.recommendations[0]?.reason).toContain('2 周后');
+    expect(insight.recommendations[0]?.expectedBenefit).toContain(advice);
+    expect(JSON.stringify(insight)).not.toMatch(/申请青训战队|保留 25 AP|拒绝|已被拒/);
+    expect(insight.promotion.ready).toBe(true);
+  });
+
+  it('tracks the due week, reply, interview and offer independently of promotion requirements', () => {
+    const base = session({
+      stage: 'second',
+      round: 4,
+      pendingApplication: {
+        clubId: 'club-meteor-prime', clubName: 'Meteor Prime', appliedRound: 1, responseRound: 4,
+      },
+    });
+    expect(buildCareerInsight(base).milestones[0]?.progressText).toContain('已到预计回信时间');
+    base.phase = 'event';
+    base.currentEvent = { id: 'chain-club-response', type: 'tryout', title: '回信', narrative: '', choices: [] };
+    expect(buildCareerInsight(base).recommendations[0]?.title).toBe('查看战队回信');
+    base.player.tags = ['interview-pending'];
+    expect(buildCareerInsight(base).recommendations[0]?.title).toBe('完成战队面试');
+    base.currentEvent = null;
+    base.phase = 'action';
+    base.player.pendingApplication = null;
+    base.player.tags = [];
+    base.player.pendingOffer = {
+      clubId: 'club-meteor-prime', clubName: 'Meteor Prime', tag: 'MTP',
+      tier: 'top', region: '欧洲', monthlySalary: 100,
+    };
+    const insight = buildCareerInsight(base);
+    expect(insight.recommendations[0]?.title).toBe('答复入队邀请');
+    expect(insight.milestones[1]?.id).toBe('second-to-pro');
+    expect(insight.promotion).toMatchObject({ milestoneId: 'second-to-pro', ready: false });
+  });
+
+  it('defers an unaffordable application until next week and does not recommend unavailable actions', () => {
+    const insight = buildCareerInsight(session({ actionPoints: 10, stress: 90 }));
+    expect(insight.milestones[0]).toMatchObject({ title: '下周再发简历', status: 'in_progress' });
+    expect(insight.recommendations[0]?.reason).toContain('10 AP');
+    expect(insight.recommendations.some((item) => item.actionId)).toBe(false);
+    expect(insight.promotion.ready).toBe(true);
   });
 
   it.each([3, 5])('guides a rookie with no match history toward a scored application in week %s', (round) => {

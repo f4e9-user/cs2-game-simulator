@@ -1,3 +1,4 @@
+import { eventDate } from '@/lib/careerReview';
 import type { RoundResult, SocialPost, StatKey } from '@/lib/types';
 import {
   EVENT_TYPE_LABELS,
@@ -135,7 +136,7 @@ export function FeedPanel({ history, socialPosts, socialLoading }: Props) {
           return (
             <div className="feed-item" key={`${r.round}-${r.eventId}`}>
               <div className="feed-item-top">
-                <span className="feed-round-tag">R{r.round}</span>
+                <span className="feed-round-tag">{eventDate(r)}</span>
                 <span
                   className={`event-type-badge ${r.eventType}`}
                   style={{ fontSize: 9, padding: '1px 5px' }}

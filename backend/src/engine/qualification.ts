@@ -1,6 +1,7 @@
+import { PLANS_PER_YEAR } from '../../../shared/calendar.js';
 import type { Player, QualificationExpiry, QualificationSlotBatch } from '../types.js';
 
-const QUALIFICATION_TTL_WEEKS = 48;
+const QUALIFICATION_TTL_WEEKS = PLANS_PER_YEAR;
 
 export function qualificationSlotLabel(slot: string): string {
   const match = /^(iem|blast|pgl)-(open|closed|main)$/.exec(slot);
@@ -55,10 +56,10 @@ function compareExpiry(a: QualificationExpiry, b: QualificationExpiry): number {
 }
 
 function addWeeks(year: number, week: number, weeks: number): QualificationExpiry {
-  const zeroBased = (year - 1) * 48 + (week - 1) + weeks;
+  const zeroBased = (year - 1) * PLANS_PER_YEAR + (week - 1) + weeks;
   return {
-    year: Math.floor(zeroBased / 48) + 1,
-    week: (zeroBased % 48) + 1,
+    year: Math.floor(zeroBased / PLANS_PER_YEAR) + 1,
+    week: (zeroBased % PLANS_PER_YEAR) + 1,
   };
 }
 
@@ -225,4 +226,21 @@ export function clearTeamQualifications(
         ? null
         : player.pendingMatch,
   };
+}
+
+// A cancelled or unfunded booking should not consume a qualification.
+export function releaseUnplayedBooking(player: Player) {
+  const p = player.pendingMatch;
+  if (!p || p.participationRecorded) return;
+  if (p.qualificationSlotUsed) {
+    const team = p.qualificationSlotOwner === 'team';
+    const slots = team ? 'teamQualificationSlots' : 'qualificationSlots';
+    const batches = team ? 'teamQualificationSlotBatches' : 'qualificationSlotBatches';
+    const refund = refundQualificationSlot(player[slots] ?? {}, player[batches], p.qualificationSlotUsed,
+      p.qualificationSlotExpiresAt ?? defaultQualificationExpiry(player.year, player.week));
+    player[slots] = refund.slots;
+    player[batches] = refund.batches;
+  }
+  player.pendingMatch = null;
+  player.tournamentContext = undefined;
 }

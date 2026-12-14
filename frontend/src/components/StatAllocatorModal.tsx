@@ -1,5 +1,6 @@
 'use client';
 
+import { openingStatValue } from '@/lib/openingStats';
 import { useEffect, useMemo, useState } from 'react';
 import type { RulesMeta, Stats, StatKey, Trait } from '@/lib/types';
 import {
@@ -60,6 +61,7 @@ function negativeOverflowLabels(stats: Stats, negative: Stats, traitStatOrder: S
 
 interface Props {
   open: boolean;
+  initialStats?: Stats | null;
   traits: Trait[];
   rules: RulesMeta;
   onCancel: () => void;
@@ -68,6 +70,7 @@ interface Props {
 
 export function StatAllocatorModal({
   open,
+  initialStats,
   traits,
   rules,
   onCancel,
@@ -88,10 +91,10 @@ export function StatAllocatorModal({
 
   useEffect(() => {
     if (open) {
-      setStats({ ...floor });
+      setStats({ ...(initialStats ?? floor) });
       setOverflowConfirmOpen(false);
     }
-  }, [open, floor]);
+  }, [open, floor, initialStats]);
 
   const used = useMemo(
     () => allocatableStatOrder.reduce((a, k) => a + (stats[k] - floor[k]), 0),
@@ -165,7 +168,7 @@ export function StatAllocatorModal({
           const negV = negative[k];
           const canInc = remaining > 0 && v < floorV + rules.openingStatInvestMax;
           const canDec = v > floorV;
-          const final = Math.max(0, Math.min(rules.perStatMax * 2, v + negV));
+          const final = openingStatValue(stats, traits, k, rules.statMax);
           return (
             <div className="stepper" key={k}>
               <div style={{ minWidth: 0, flex: 1 }}>
@@ -235,7 +238,7 @@ export function StatAllocatorModal({
                   <span className="delta-chip down">特质 {negative.experience}</span>
                 )}
                 <span className="delta-chip">
-                  初始 = {Math.max(0, Math.min(rules.perStatMax * 2, floor.experience + negative.experience))}
+                  初始 = {openingStatValue(stats, traits, 'experience', rules.statMax)}
                 </span>
               </div>
             </div>

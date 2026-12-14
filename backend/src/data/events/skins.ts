@@ -1,4 +1,29 @@
-import type { EventDef } from '../../types.js';
+import type { ChoiceDef, EventDef } from '../../types.js';
+
+function skipTrade(): ChoiceDef {
+  const outcome = { narrative: '你关掉了交易页面，把钱留给接下来的训练和生活。' };
+  return {
+    id: 'skip-trade',
+    label: '暂不交易',
+    description: '保留余额，不承担交易风险。',
+    check: { automatic: true, primary: 'mentality', dc: 0 },
+    success: outcome,
+    failure: outcome,
+  };
+}
+
+function declineRisk(kind: 'message' | 'cases'): ChoiceDef {
+  const isMessage = kind === 'message';
+  const outcome = { narrative: isMessage ? '你关掉了消息，没有继续和对方接触。' : '你退出了开箱页面，把余额留了下来。' };
+  return {
+    id: isMessage ? 'dismiss-message' : 'skip-cases',
+    label: isMessage ? '拒绝并退出' : '直接退出，不开箱',
+    description: '保留余额，不参与这次活动，也没有额外奖励。',
+    check: { automatic: true, primary: 'mentality', dc: 0 },
+    success: outcome,
+    failure: outcome,
+  };
+}
 
 // ── 通用 stage 适配 ──────────────────────────────────────────────
 // ALL：叙事不涉及队友/战队/赞助商，任何阶段都可出现
@@ -35,7 +60,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
       {
         id: 'verify-first',
         label: '先查一下对方底细',
-        description: '搜战队名字、官网、联系渠道。',
+        description: '搜战队名字、官网、联系渠道。失败最多损失 40K。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -87,6 +112,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
           dailyGrowth: 'experience',
         },
       },
+      declineRisk('message'),
     ],
   },
   {
@@ -102,7 +128,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
       {
         id: 'check-profile',
         label: '看一下对方资料再决定',
-        description: '好友天数、账号等级，稍微看一眼就能辨别。',
+        description: '查看好友天数和账号等级，判断是不是本人。失败最多损失 50K。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -135,7 +161,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
       {
         id: 'call-real-friend',
         label: '换个渠道打电话确认',
-        description: '如果是真的他，接个电话一秒就能验证。',
+        description: '接通后能确认身份，没接通可能误借。失败最多损失 50K。',
         check: {
           primary: 'experience',
           dc: 6,
@@ -167,6 +193,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
           dailyGrowth: 'experience',
         },
       },
+      declineRisk('message'),
     ],
   },
   {
@@ -182,7 +209,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
       {
         id: 'check-link',
         label: '先看看链接域名',
-        description: '链接看一眼就能辨真假。',
+        description: '判断邀请是否可信。失败最多损失 30K。',
         check: {
           primary: 'experience',
           dc: 6,
@@ -207,6 +234,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
           dailyGrowth: 'experience',
         },
       },
+      declineRisk('message'),
     ],
   },
   {
@@ -221,8 +249,8 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
     choices: [
       {
         id: 'spot-phish',
-        label: '不点，直接举报',
-        description: '一眼钓鱼。',
+        label: '核实投票请求',
+        description: '分辨是否为钓鱼邀请。失败最多损失 20K。',
         check: {
           primary: 'experience',
           dc: 5,
@@ -250,6 +278,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
           dailyGrowth: 'experience',
         },
       },
+      declineRisk('message'),
     ],
   },
   {
@@ -265,7 +294,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
       {
         id: 'check-bot',
         label: '检查 bot 注册时间',
-        description: '新 bot 抽奖大概率是假的。',
+        description: '新 bot 抽奖大概率是假的。失败最多损失 30K。',
         check: {
           primary: 'experience',
           secondary: 'mentality',
@@ -293,6 +322,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
           dailyGrowth: 'experience',
         },
       },
+      declineRisk('message'),
     ],
   },
   {
@@ -307,8 +337,8 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
     choices: [
       {
         id: 'know-support',
-        label: '真客服不会在聊天里找你',
-        description: '常识判断。',
+        label: '核实对方身份',
+        description: '辨别客服身份后再决定是否配合。失败最多损失 40K。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -338,6 +368,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
           dailyGrowth: 'experience',
         },
       },
+      declineRisk('message'),
     ],
   },
   {
@@ -352,8 +383,8 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
     choices: [
       {
         id: 'hold-firm',
-        label: '不确认，让对方先处理',
-        description: '坚持等对方确认。',
+        label: '与对方交涉确认顺序',
+        description: '尝试让对方先确认。失败最多损失 20K。',
         check: {
           primary: 'agility',
           secondary: 'mentality',
@@ -380,6 +411,7 @@ export const SKIN_SCAM_EVENTS: EventDef[] = [
           dailyGrowth: 'experience',
         },
       },
+      declineRisk('message'),
     ],
   },
 ];
@@ -403,8 +435,8 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
     choices: [
       {
         id: 'resist-urge',
-        label: '关掉广告，保持专注',
-        description: '不被一时冲动牵着走。',
+        label: '试着抵住连胜的诱惑',
+        description: '不被一时冲动牵着走。失败最多损失 20K。',
         check: {
           primary: 'mentality',
           dc: 11,
@@ -432,6 +464,7 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
           },
         },
       },
+      declineRisk('cases'),
     ],
   },
   {
@@ -447,7 +480,7 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
       {
         id: 'do-the-math',
         label: '算算期望值冷静一下',
-        description: '打开箱子的期望值永远是负的。',
+        description: '打开箱子的期望值永远是负的。失败最多损失 30K。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -476,22 +509,24 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
           },
         },
       },
+      declineRisk('cases'),
     ],
   },
   {
     id: 'skin-gamble-tilt-cases',
     type: 'life',
     title: '输麻了，开箱回血',
+    requireTags: ['recent-tournament-loss'],
     narrative:
-      '今天比赛输得很难看。你坐在电脑前不想说话，手指不自觉地打开了开箱页面。输了几万块伤害，开两箱好像也不算什么。',
+      '上一场比赛输了。你坐在电脑前不想说话，手指不自觉地打开了开箱页面。',
     stages: ALL,
     difficulty: 0,
     weight: 0.4,
     choices: [
       {
         id: 'lock-account',
-        label: '锁掉余额，出去走走',
-        description: '负面情绪最强的时候做的决定往往最差，先出去再说。',
+        label: '试着平复输掉比赛的情绪',
+        description: '负面情绪最强的时候做的决定往往最差，先出去再说。失败最多损失 30K。',
         check: {
           primary: 'mentality',
           dc: 12,
@@ -523,7 +558,7 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
       {
         id: 'set-a-limit',
         label: '就开三箱，绝对不超',
-        description: '设个心理限制，发泄一下再停手。',
+        description: '设个心理限制，发泄一下再停手。失败最多损失 30K。',
         check: {
           primary: 'mentality',
           dc: 9,
@@ -554,6 +589,7 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
           },
         },
       },
+      declineRisk('cases'),
     ],
   },
   {
@@ -569,7 +605,7 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
       {
         id: 'analyze-trend',
         label: '看看历史走势再决定',
-        description: '冲动是魔鬼。',
+        description: '冲动是魔鬼。交易失败最多损失 20K。',
         check: {
           primary: 'intelligence',
           secondary: 'experience',
@@ -595,6 +631,7 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
   {
@@ -610,7 +647,7 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
       {
         id: 'careful-flip',
         label: '精打细算慢慢倒',
-        description: '耐心低买高卖。',
+        description: '耐心低买高卖。交易失败最多损失 30K。',
         check: {
           primary: 'agility',
           secondary: 'intelligence',
@@ -639,6 +676,7 @@ export const SKIN_GAMBLE_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
 ];
@@ -944,7 +982,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
       {
         id: 'research-first',
         label: '查查历史数据再小仓入场',
-        description: '调研是投资第一步，数据说话。',
+        description: '调研是投资第一步，数据说话。交易失败最多损失 20K。',
         check: {
           primary: 'intelligence',
           secondary: 'experience',
@@ -969,7 +1007,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
       {
         id: 'bulk-buy-stickers',
         label: '判断他必火，重仓押注',
-        description: '感觉这选手状态神，大量囤货赌他走到最后。',
+        description: '感觉这选手状态神，大量囤货赌他走到最后。交易失败最多损失 40K。',
         check: {
           primary: 'experience',
           secondary: 'mentality',
@@ -998,6 +1036,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
   {
@@ -1013,7 +1052,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
       {
         id: 'verify-source',
         label: '核实消息来源',
-        description: '真假消息决定了赚还是亏。',
+        description: '真假消息决定了赚还是亏。交易失败最多损失 30K。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -1038,6 +1077,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
   {
@@ -1053,7 +1093,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
       {
         id: 'fast-buy',
         label: '马上扫几个冷门皮',
-        description: '手快有手慢无。',
+        description: '手快有手慢无。交易失败最多损失 20K。',
         check: {
           primary: 'agility',
           secondary: 'experience',
@@ -1075,6 +1115,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
   {
@@ -1090,7 +1131,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
       {
         id: 'detect-whale',
         label: '判断是不是庄家操作',
-        description: '放量可能是机会也可能是陷阱。',
+        description: '放量可能是机会也可能是陷阱。交易失败最多损失 20K。',
         check: {
           primary: 'intelligence',
           secondary: 'experience',
@@ -1115,6 +1156,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
   {
@@ -1130,7 +1172,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
       {
         id: 'follow-whale',
         label: '跟一小单',
-        description: '大户吃肉你喝汤。',
+        description: '大户吃肉你喝汤。交易失败最多损失 30K。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -1147,7 +1189,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
           dailyGrowth: 'mentality',
         },
         failure: {
-          narrative: '你跟了重仓，然后大户砸盘走人了。你被晾在山顶。',
+          narrative: '你跟了一单，随后大户砸盘走人了。你被晾在山顶。',
           stateDelta: {
             feel: -0.5,
             stress: 15,
@@ -1157,6 +1199,7 @@ export const SKIN_MARKET_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
 ];
@@ -1180,7 +1223,7 @@ export const SKIN_GRAY_EVENTS: EventDef[] = [
       {
         id: 'verify-item',
         label: '先查来源再决定',
-        description: '六折必有猫腻，花两分钟查交易记录。',
+        description: '六折必有猫腻，花两分钟查交易记录。失败最多损失 50K。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -1214,7 +1257,7 @@ export const SKIN_GRAY_EVENTS: EventDef[] = [
       {
         id: 'grab-it',
         label: '六折的刀，先拿下再说',
-        description: '机不可失，管它来源不来源。',
+        description: '机不可失，管它来源不来源。失败最多损失 50K。',
         check: {
           primary: 'mentality',
           dc: 12,
@@ -1244,6 +1287,7 @@ export const SKIN_GRAY_EVENTS: EventDef[] = [
           dailyGrowth: 'experience',
         },
       },
+      skipTrade(),
     ],
   },
   {
@@ -1259,7 +1303,7 @@ export const SKIN_GRAY_EVENTS: EventDef[] = [
       {
         id: 'vet-site',
         label: '调研一下这网站',
-        description: '看看有没有前车之鉴。',
+        description: '看看有没有前车之鉴。失败最多损失 30K。',
         check: {
           primary: 'intelligence',
           secondary: 'experience',
@@ -1285,6 +1329,7 @@ export const SKIN_GRAY_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
   {
@@ -1408,8 +1453,8 @@ export const SKIN_GRAY_EVENTS: EventDef[] = [
     choices: [
       {
         id: 'assess-group',
-        label: '先观察几天再说',
-        description: '不急着参与。',
+        label: '观察几天后尝试投资',
+        description: '判断项目风险，再决定是否跟投。失败最多损失 30K。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -1438,6 +1483,7 @@ export const SKIN_GRAY_EVENTS: EventDef[] = [
           },
         },
       },
+      skipTrade(),
     ],
   },
 ];
@@ -1668,7 +1714,7 @@ export const SKIN_EPIC_EVENTS: EventDef[] = [
       {
         id: 'damage-control',
         label: '立刻找 Valve 申诉 + 改所有密码',
-        description: '尽人事。',
+        description: '失窃的皮肤价值 80K。尽快找回账号，稳住心态。',
         check: {
           primary: 'mentality',
           dc: 14,
@@ -1676,7 +1722,7 @@ export const SKIN_EPIC_EVENTS: EventDef[] = [
           traitPenalties: { fragile: 2, volatile: 1 },
         },
         success: {
-          narrative: '你冷静地走完了申诉流程，改掉了所有关联密码。Valve 说可能会追回部分物品。心态没有崩，但账号里的皮肤损失了大半，需要时间恢复。',
+          narrative: '你冷静地完成申诉，找回账号并改掉了所有关联密码。失窃的皮肤折损了 80K，但你总算松了口气。',
           dailyGrowth: 'mentality',
           stateDelta: {
             stress: -10,
@@ -1684,12 +1730,9 @@ export const SKIN_EPIC_EVENTS: EventDef[] = [
           resourceDelta: {
             money: -80,
           },
-          progression: {
-            injuryRestRounds: 2,
-          },
         },
         failure: {
-          narrative: '你慌了。申诉流程填错了好几次。损失追不回来了。这件事好几天都过不去。',
+          narrative: '你慌了，申诉资料填错了好几次。价值 80K 的皮肤没能追回来，这件事让你心烦了好几天。',
           stateDelta: {
             feel: -1.0,
             tilt: 1,
@@ -1698,9 +1741,6 @@ export const SKIN_EPIC_EVENTS: EventDef[] = [
           },
           resourceDelta: {
             money: -80,
-          },
-          progression: {
-            injuryRestRounds: 2,
           },
           tags: {
             add: ['devastated'],
@@ -1890,6 +1930,7 @@ export const SKIN_EPIC_EVENTS: EventDef[] = [
     stages: PRO,
     difficulty: 1,
     weight: 0.15,
+    requireTags: ['has-team'],
     choices: [
       {
         id: 'comply',

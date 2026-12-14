@@ -7,7 +7,7 @@ export const ENDING_LABELS: Record<string, string> = {
   stress_breakdown: '压力拉满，神经崩断，退赛离场',
   injury_ended_career: '伤病彻底毁了职业生涯',
   champion: '带着冠军戒指退役',
-  retired_on_top: '选择在巅峰退役',
+  retired_on_top: '完成职业生涯，正式退役',
   legend: '登上传奇榜，被写进电竞史',
   quiet_exit: '低调退役',
   'free-agent-legend': '草根传奇——从未签约战队，靠开放赛事打出一片天',

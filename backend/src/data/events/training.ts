@@ -92,11 +92,12 @@ export const TRAINING_EVENTS: EventDef[] = [
   {
     id: 'training-demo-review',
     type: 'training',
-    title: '复盘昨晚的比赛 demo',
+    title: '教练布置的复盘作业',
     narrative:
-      '教练把昨晚输掉的 demo 甩到群里：「每人抽一张图，写出三个错误决策。」',
+      '教练把一段训练赛录像发到群里：「每人抽一张图，写出三个错误决策。」',
     stages: ['youth', 'second', 'pro'],
     difficulty: 2,
+    requireTags: ['has-team'],
     choices: [
       {
         id: 'deep-review',

@@ -4,6 +4,8 @@ import { toPublicEvent } from '../events.js';
 import { simulateMatch } from '../matchSimulator.js';
 import type { EventDef, Player } from '../../types.js';
 import { getEventById } from '../../data/events/index.js';
+import { getTournament } from '../../data/tournaments.js';
+import { applyForcedMatchResult, buildMatchResolveResult } from '../match.js';
 
 function player(overrides: Partial<Player>): Player {
   return {
@@ -88,6 +90,54 @@ describe('simulateMatch', () => {
     stageIndex: 1,
     effectiveDifficulty: 3,
   };
+
+  it('distinguishes a hot warmup from weak performance and names the opponent and actual score', () => {
+    const result = simulateMatch(
+      player({ volatile: { feel: 2, tilt: 0, fatigue: 20 } }),
+      { ...bFinalContext, stageIndex: 0, effectiveDifficulty: 1, opponent: {
+        name: '寒潮', power: 8, form: 0, vrsScore: 10,
+      } },
+      rng([0.99, 0, 0.99, 0.5, 0.5, 0.5]),
+    );
+    expect(result.won).toBe(false);
+    expect(result.rating).toBeLessThan(0.85);
+    expect(result.summary).toContain(`${result.teamScore}:${result.enemyScore} 不敌 寒潮`);
+    expect(result.summary).toContain('赛前手感火热，但没能把这种状态带进比赛');
+    expect(result.summary).toContain(`本场你发挥欠佳，${result.kills} 杀 ${result.deaths} 死`);
+
+    const forced = applyForcedMatchResult(result, 'win');
+    expect(forced.summary).toContain(`${forced.teamScore}:${forced.enemyScore} 击败 寒潮`);
+    expect(forced.summary).not.toContain('不敌');
+  });
+
+  it.each([
+    [50, 48, '队伍信任 -2（位置贡献 +1，比赛失利 -3）'],
+    [100, 97, '比赛失利 · 队伍信任 -3'],
+    [0, 0, '队伍信任不变（位置贡献 +1，比赛失利 -1）'],
+  ] as const)('reports the net trust change from %i, respecting limits at each step', (before, after, feedback) => {
+    const tournament = getTournament('y1-c-01')!;
+    const session = createSession(player({
+      activeRole: 'Support',
+      teamTrust: before,
+      team: {
+        clubId: 'club-cyber-academy', name: '赛博学院', tag: 'CYA', region: '亚太',
+        tier: 'youth', joinedRound: 1, monthlySalary: 10,
+      },
+      roster: [{
+        id: 'caller', name: '队友', role: 'IGL', personality: 'grinder', traits: [],
+        stats: { agility: 8, intelligence: 8, mentality: 8, experience: 8 }, growthSpent: 0,
+      }],
+      forceMatchResult: 'loss',
+      pendingMatch: {
+        tournamentId: tournament.id, name: tournament.name, tier: tournament.tier,
+        resolveYear: 1, resolveWeek: 1, stageIndex: 0,
+      },
+    }), 311);
+    session.currentEvent = toPublicEvent(getEventById('tournament-y1-c-01--0')!, []);
+    const resolved = applyChoice(session, 'match-play');
+    expect(resolved.session.player.teamTrust).toBe(after);
+    expect(resolved.result.passiveEffects.filter((text) => text.includes('队伍信任'))).toEqual([feedback]);
+  });
 
   it('uses age-adjusted stats for match output without mutating base stats', () => {
     const baseStats = {
@@ -435,6 +485,54 @@ describe('simulateMatch', () => {
     const updated = applyChoice(session, 'match-play');
     const buff = updated.session.player.buffs.find((entry) => entry.id === 'pre-match-intel');
     expect(buff?.remainingUses).toBe(1);
+  });
+
+  it('applies pre-match intel multiplier to tournament match experience growth', () => {
+    const base = player({
+      stats: {
+        agility: 18,
+        intelligence: 16,
+        experience: 12,
+        money: 0,
+        mentality: 16,
+        constitution: 14,
+      },
+    });
+    const withIntel = {
+      ...base,
+      buffs: [
+        {
+          id: 'pre-match-intel',
+          label: '赛前情报',
+          actionTag: 'match' as const,
+          growthKey: 'experience' as const,
+          growthMultiplier: 1.15,
+          remainingUses: 2,
+          consumeOn: 'growth' as const,
+        },
+      ],
+    };
+    const sim = {
+      won: true,
+      summary: '测试胜利',
+      kills: 18,
+      deaths: 12,
+      assists: 4,
+      headshotRate: 0.5,
+      rating: 1.2,
+      teamScore: 13,
+      enemyScore: 9,
+      feelDelta: 1,
+      tiltDelta: -1,
+      fatigueDelta: 8,
+      winProb: 0.6,
+    };
+    const tournament = getTournament('y1-c-01')!;
+
+    const normal = buildMatchResolveResult(base, sim, tournament, 0);
+    const boosted = buildMatchResolveResult(withIntel, sim, tournament, 0);
+
+    expect(boosted.nextStats.experience).toBeGreaterThan(normal.nextStats.experience);
   });
 
   it('merges repeated pre-match intel into one buff with stacked uses', () => {

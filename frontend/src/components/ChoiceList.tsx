@@ -1,3 +1,4 @@
+import { localizeMoney } from '@/lib/format';
 import { useState } from 'react';
 import type { Choice } from '@/lib/types';
 
@@ -11,9 +12,10 @@ interface Props {
 export function ChoiceList({ choices, disabled, aiActive, onPick }: Props) {
   const [customText, setCustomText] = useState('');
 
-  const handlePick = (choiceId: string, customAction?: string) => {
+  const handlePick = (choice: Choice) => {
     if (disabled) return;
-    onPick(choiceId, customAction);
+    if (choice.careerWarning && !window.confirm(`「${choice.label}」${choice.careerWarning}\n确定继续吗？`)) return;
+    onPick(choice.id);
   };
 
   const submitCustom = () => {
@@ -31,11 +33,14 @@ export function ChoiceList({ choices, disabled, aiActive, onPick }: Props) {
           type="button"
           className="cs-choice"
           disabled={disabled}
-          onClick={() => handlePick(c.id)}
+          onClick={() => handlePick(c)}
         >
           <span className="cs-choice-num">{i + 1}</span>
-          <div className="cs-choice-label">{c.label}</div>
-          <div className="cs-choice-desc">{c.description}</div>
+          <div className="cs-choice-label">{localizeMoney(c.label)}</div>
+          <div className="cs-choice-desc">
+            {localizeMoney(c.description ?? '')}
+            {c.careerWarning && <strong style={{ display: 'block', color: 'var(--danger)' }}>{c.careerWarning}</strong>}
+          </div>
         </button>
       ))}
 

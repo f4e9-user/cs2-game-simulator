@@ -27,14 +27,16 @@ describe('tournament data', () => {
     expect(iemMain?.directEntryBypass?.minTeamTier).toBe('pro');
   });
 
-  it('starts top teams after S-class and Major play-ins', () => {
+  it('starts invitees and qualifiers in the same group draw', () => {
     const sMain = buildYearTournaments(1).find((tournament) => tournament.id === 'y1-s-main-01');
     const major = buildYearTournaments(1).find((tournament) => tournament.id === 'y1-major-01');
 
     expect(sMain).toBeDefined();
     expect(major).toBeDefined();
-    expect(tournamentInitialStageIndex(sMain!, 'top')).toBe(1);
-    expect(tournamentInitialStageIndex(major!, 'top')).toBe(1);
+    expect(tournamentInitialStageIndex(sMain!, 'top')).toBe(0);
+    expect(tournamentInitialStageIndex(major!, 'top')).toBe(0);
+    expect(sMain!.bracket.map(s => s.name)).toEqual(['小组赛', '八强赛', '半决赛', '决赛']);
+    expect(major!.bracket.map(s => s.name)).toEqual(['小组赛首轮', '小组出线战', '十六强赛', '八强赛', '半决赛', '决赛']);
     expect(tournamentInitialStageIndex(sMain!, 'semi-pro')).toBe(0);
   });
 });

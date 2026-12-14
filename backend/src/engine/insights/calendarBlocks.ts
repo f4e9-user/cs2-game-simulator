@@ -1,6 +1,8 @@
+import { PLANS_PER_YEAR } from '../../../../shared/calendar.js';
 import type { GameSession, Player } from '../../types.js';
 import { buildYearTournaments, type Tournament } from '../../data/tournaments.js';
-import { canSignUpForTournament, tournamentOpportunityStatus } from '../tournamentEligibility.js';
+import { amateurTravelQuote } from '../travel.js';
+import { amateurEvent, beforeRegistration, canSignUpForTournament, isCareerWeek, tournamentOpportunityStatus } from '../tournamentEligibility.js';
 import type { CalendarBlockInsight, OpportunityInsight } from './types.js';
 
 const LOOKAHEAD_WEEKS = 12;
@@ -17,15 +19,15 @@ const TIER_LABELS: Record<string, string> = {
 function addWeeks(year: number, week: number, offset: number): { year: number; week: number } {
   let y = year;
   let w = week + offset;
-  while (w > 48) {
-    w -= 48;
+  while (w > PLANS_PER_YEAR) {
+    w -= PLANS_PER_YEAR;
     y += 1;
   }
   return { year: y, week: w };
 }
 
 function weekDistance(fromYear: number, fromWeek: number, toYear: number, toWeek: number): number {
-  return (toYear - fromYear) * 48 + (toWeek - fromWeek);
+  return (toYear - fromYear) * PLANS_PER_YEAR + (toWeek - fromWeek);
 }
 
 function shortTournamentName(name: string): string {
@@ -53,20 +55,22 @@ function tournamentBlock(
   week: number,
   playerPoints: number,
 ): CalendarBlockInsight {
-  const currentYear = session.player.year ?? 1;
-  const currentWeek = session.player.week ?? 1;
-  const isFutureWeek = year > currentYear || (year === currentYear && week > currentWeek);
+  const early = beforeRegistration(session.player, tournament, week);
   const available = canSignUpForTournament(session.player, tournament, playerPoints, week);
-  const actionKind = isFutureWeek ? 'preregister' : 'signup';
+  const actionKind = early ? 'preregister' : 'signup';
   const canSubmitSignup = available && !session.player.pendingMatch;
   const status = available
-    ? isFutureWeek ? '可预报名' : canSubmitSignup ? '可报名' : '可报名窗口'
+    ? early ? '可预报名' : canSubmitSignup ? '可报名' : '可报名窗口'
     : tournamentOpportunityStatus(session.player, tournament, playerPoints, week);
   const tier = tournamentTierLabel(tournament);
   return {
     id: `tournament:${tournament.id}:${year}:${week}`,
+    ...(!session.player.team && session.player.amateur && amateurEvent(tournament)
+      ? { amateurTravel: amateurTravelQuote(session.player, tournament) } : {}),
     year,
     week,
+    day: tournament.signupDay,
+    firstDay: tournament.firstDay,
     kind: 'opportunity',
     title: tournament.displayName,
     shortTitle: shortTournamentName(tournament.displayName),
@@ -87,7 +91,8 @@ function allTournamentBlocks(session: GameSession, playerPoints: number): Calend
 
   for (let offset = 0; offset < LOOKAHEAD_WEEKS; offset += 1) {
     const { year, week } = addWeeks(currentYear, currentWeek, offset);
-    const tournaments = buildYearTournaments(year).filter((tournament) => (
+    if (!isCareerWeek(year, week, session.player)) break;
+    const tournaments = buildYearTournaments(year, session.player).filter((tournament) => (
       tournament.signupWeeks === 'always' || tournament.signupWeeks.includes(week)
     ));
     for (const tournament of tournaments) {
@@ -113,6 +118,7 @@ function pendingMatchBlocks(player: Player): CalendarBlockInsight[] {
   );
   const title = pending.displayName ?? pending.name;
   const blocks: CalendarBlockInsight[] = [];
+  const tooLate = !isCareerWeek(pending.resolveYear, pending.resolveWeek, player);
 
   for (let offset = startOffset; offset <= endOffset; offset += 1) {
     const { year, week } = addWeeks(currentYear, currentWeek, offset);
@@ -123,11 +129,12 @@ function pendingMatchBlocks(player: Player): CalendarBlockInsight[] {
       id: `pending:${pending.tournamentId}:${year}:${week}`,
       year,
       week,
+      day: isMatchWeek ? pending.resolveDay : 1,
       kind: isMatchWeek ? 'match' : 'commitment',
       title,
       shortTitle: shortTournamentName(title),
       tier: pending.progressionTier ?? pending.tier,
-      status: isMatchWeek
+      status: tooLate ? '比赛在退役后' : isMatchWeek
         ? '比赛周'
         : isSignupWeek
           ? '已报名'
@@ -175,7 +182,7 @@ export function buildCalendarBlocks(
   const blocks = [...pendingBlocks, ...tournamentBlocks, ...emptyBlocks]
     .filter((block) => {
       const distance = weekDistance(currentYear, currentWeek, block.year, block.week);
-      return distance >= 0 && distance < LOOKAHEAD_WEEKS;
+      return distance >= 0 && distance < LOOKAHEAD_WEEKS && isCareerWeek(block.year, block.week, session.player);
     })
     .sort((a, b) => (
       weekDistance(currentYear, currentWeek, a.year, a.week) -

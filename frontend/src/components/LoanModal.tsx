@@ -10,9 +10,10 @@ interface Props {
   player: Player;
   onPlayerUpdate: (p: Player) => void;
   enabled?: boolean;
+  onBusy?: (busy: boolean) => void;
 }
 
-export function LoanModal({ open, onClose, sessionId, player, onPlayerUpdate, enabled = true }: Props) {
+export function LoanModal({ open, onClose, sessionId, player, onPlayerUpdate, enabled = true, onBusy }: Props) {
   if (!open) return null;
 
   return (
@@ -30,6 +31,7 @@ export function LoanModal({ open, onClose, sessionId, player, onPlayerUpdate, en
           sessionId={sessionId}
           player={player}
           onPlayerUpdate={onPlayerUpdate}
+          onBusy={onBusy}
           enabled={enabled}
         />
         <button

@@ -1,5 +1,6 @@
 'use client';
 
+import { playerDate, roundDate } from '../../../shared/calendar';
 import type { Player, Trait } from '@/lib/types';
 import { STAGE_LABELS } from '@/lib/format';
 
@@ -23,7 +24,7 @@ export function WelcomeCard({ player, traits, intro, introLoading, onDismiss }: 
       <div className="welcome-chapter">生涯起点</div>
 
       <div className="welcome-name">{player.name}</div>
-      <div className="welcome-stage">{stageLabel} · 第 1 回合</div>
+      <div className="welcome-stage">{player.lifeStory && `${player.age} 岁 · ${player.lifeStory.birthplace} · `}{stageLabel} · {playerDate(player)}</div>
 
       <div className="welcome-traits">
         {playerTraits.map((t) => (
@@ -33,6 +34,11 @@ export function WelcomeCard({ player, traits, intro, introLoading, onDismiss }: 
         ))}
       </div>
 
+      {player.lifeStory && (
+        <p style={{ lineHeight: 1.7, fontSize: 13, color: 'var(--fg-1)' }}>
+          {player.lifeStory.milestones.at(-1)?.description} 首场正式对阵后会收到成长反馈。即使还没参赛，{roundDate(4, true, player)} 也会收到第一份评估。
+        </p>
+      )}
       <div className="welcome-divider" />
 
       <div className="welcome-intro">

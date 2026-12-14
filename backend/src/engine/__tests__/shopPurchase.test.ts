@@ -4,7 +4,8 @@ import { applyAction, applyShopPurchase, createSession, initPlayer, weekToMonth 
 describe('applyShopPurchase', () => {
   it('keeps weekToMonth exported from the game engine facade', () => {
     expect(weekToMonth(1)).toBe(1);
-    expect(weekToMonth(5)).toBe(2);
+    expect(weekToMonth(5)).toBe(1);
+    expect(weekToMonth(6)).toBe(2);
     expect(weekToMonth(99)).toBe(12);
   });
 
@@ -32,7 +33,7 @@ describe('applyShopPurchase', () => {
       .toThrow('当前事件流程未结束，不能进行其他操作');
   });
 
-  it('limits each consumable item to two purchases per week', () => {
+  it('limits all consumables to two purchases per week', () => {
     const player = initPlayer({
       name: 'TestPlayer',
       traitIds: ['aim-god', 'tactical-mind', 'ice-cold'],
@@ -48,7 +49,8 @@ describe('applyShopPurchase', () => {
     const second = applyShopPurchase({ ...session, player: first.player }, 'energy-drink');
 
     expect(second.player.weeklyShopPurchases['energy-drink']).toEqual({ year: 1, week: 2, count: 2 });
-    expect(second.player.stats.money).toBe(14);
+    expect(second.player.stats.money).toBe(16);
+    expect(second.player.volatile.fatigue).toBe(64);
     expect(() => applyShopPurchase({ ...session, player: second.player }, 'energy-drink'))
       .toThrow('本周购买次数已达上限（2/2）');
 
@@ -58,10 +60,10 @@ describe('applyShopPurchase', () => {
     };
     const nextWeek = applyShopPurchase({ ...session, player: nextWeekPlayer }, 'energy-drink');
     expect(nextWeek.player.weeklyShopPurchases['energy-drink']).toEqual({ year: 1, week: 3, count: 1 });
-    expect(nextWeek.player.stats.money).toBe(11);
+    expect(nextWeek.player.stats.money).toBe(14);
   });
 
-  it('limits each service item to one purchase per week', () => {
+  it('limits all services to one purchase per week', () => {
     const player = initPlayer({
       name: 'TestPlayer',
       traitIds: ['aim-god', 'tactical-mind', 'ice-cold'],
@@ -107,6 +109,8 @@ describe('applyShopPurchase', () => {
       round: 16,
       week: 5,
     };
+    expect(() => applyShopPurchase({ ...session, player: cooledDownPlayer }, 'psych-session')).toThrow('同类效果仍生效');
+    cooledDownPlayer.buffs = [];
     const second = applyShopPurchase({ ...session, player: cooledDownPlayer }, 'psych-session');
     expect(second.player.shopCooldowns['psych-session']).toBe(22);
   });
@@ -211,7 +215,8 @@ describe('applyShopPurchase', () => {
     try {
       const drink = applyShopPurchase(session, 'energy-drink');
       const meal = applyShopPurchase({ ...session, player: drink.player }, 'meal-kit');
-      const painkiller = applyShopPurchase({ ...session, player: meal.player }, 'painkiller');
+      expect(() => applyShopPurchase({ ...session, player: meal.player }, 'painkiller')).toThrow('2/2');
+      const painkiller = applyShopPurchase({ ...session, player: { ...meal.player, week: 2 } }, 'painkiller');
 
       expect(drink.shopNarrativePositive).toBe(false);
       expect(drink.shopNarrative).toBeDefined();
@@ -223,7 +228,9 @@ describe('applyShopPurchase', () => {
       expect(drink.player.buffs).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: 'caffeine-rebound', stressGainMultiplier: 1.2, remainingUses: 1 }),
       ]));
-      expect(meal.player.stats.money).toBe(drink.player.stats.money - 5);
+      expect(meal.player.stats.money).toBe(drink.player.stats.money - 4);
+      expect(meal.player.volatile.fatigue).toBe(drink.player.volatile.fatigue - 7);
+      expect(meal.player.stress).toBe(drink.player.stress - 4);
       expect(painkiller.shopBuffLabelsAdded).toEqual(expect.arrayContaining(['止痛维持', '手感透支']));
       expect(painkiller.player.buffs).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: 'painkiller-overdraw', growthMultiplier: 0.85, remainingUses: 1 }),

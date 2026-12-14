@@ -7,9 +7,9 @@ export const BROADCAST_EVENTS: EventDef[] = [
   {
     id: 'broadcast-major-result',
     type: 'media',
-    title: '本届 Major 落幕：{rival0} 捧杯',
+    title: 'Major 赛后热议',
     narrative:
-      '你刷推特时看到本届 Major 决赛结果——{rival0} 让二追三横扫 {rival1} 拿下冠军。圈子热闹了一周。',
+      '决赛录像下，观众们还在争论最后几回合的选择。你把录像加入了收藏。',
     stages: ['rookie', 'youth', 'second', 'pro'],
     difficulty: 1,
     weight: 1.5,
@@ -25,7 +25,7 @@ export const BROADCAST_EVENTS: EventDef[] = [
           traitBonuses: { steady: 1, selfless: 1 },
         },
         success: {
-          narrative: '{rival0} 官号回了你一个握手 emoji，粉丝觉得你大气。',
+          narrative: '冠军队的官号回了你一个握手 emoji，粉丝觉得你大气。',
           stateDelta: {
             stress: -5,
           },
@@ -54,7 +54,7 @@ export const BROADCAST_EVENTS: EventDef[] = [
           traitBonuses: { tactical: 2, steady: 1 },
         },
         success: {
-          narrative: '你抠到了 {rival0} IGL 的两个 setup 思路，下周训练赛你直接抄了一个。',
+          narrative: '你从冠军队的录像里学了两种配合，下次训练准备试一试。',
           stateDelta: {
             feel: 0.4,
             stress: -5,

@@ -1,0 +1,171 @@
+{
+  "worlds": 8,
+  "seasons": 20,
+  "firstSeed": 104,
+  "followupWeeks": 2,
+  "media": {
+    "result": 9120,
+    "interview": 4324,
+    "official": 5097,
+    "player": 1592,
+    "rumour": 83,
+    "ranking": 618
+  },
+  "gossipReplies": 83,
+  "officialCallbacks": 41,
+  "rematchReactions": 38,
+  "duplicatePosts": 0,
+  "top20": {
+    "lists": 160,
+    "full": 160,
+    "debates": 65,
+    "disputedCutoffs": 6,
+    "threeWeekThreads": 65,
+    "proComments": 65,
+    "callouts": 42,
+    "noTitleFirst": 6,
+    "noTitleTop3": 39,
+    "noTitleTop5": 89
+  },
+  "duels": {
+    "distinct": 646,
+    "metAgain": 502,
+    "moved": 124,
+    "playedAfterMove": 98,
+    "rankingPairsMet": 36
+  },
+  "examples": {
+    "interview": {
+      "seed": 104,
+      "author": "Moonrock · Phantom Esports",
+      "text": "IEM Katowice 2026 Open Qualifier 赛后，谈到决赛：“光看 2-1，可能感觉不到我们中间有多紧张。”"
+    },
+    "banter": {
+      "seed": 104,
+      "exchange": [
+        "IEM Rio 2026 · 想把本场回放设成自动播放。@天顶传承 有意见吗？",
+        "回复 @Titan Corp　有。麻烦把你们的队内语音也一起发出来。"
+      ]
+    },
+    "rumour": {
+      "seed": 104,
+      "report": "北灯战队 的 Tanik 晒出休息日合照，有粉丝猜测同行的是他的女友。恋情消息尚未得到本人证实。",
+      "reply": "看到大家在问恋情。是的，我们在一起了。她不做直播，也不想出镜，谢谢大家的祝福。"
+    },
+    "officialCallback": {
+      "seed": 104,
+      "tournamentId": "y2-major-01",
+      "exchange": [
+        {
+          "season": 2,
+          "week": 15,
+          "author": "极地浪潮",
+          "text": "IEM Shenzhen Major 2027 开放报名。@沙暴电竞 这次想跟我们分到一边，还是想多打两轮？"
+        },
+        {
+          "season": 2,
+          "week": 15,
+          "author": "沙暴电竞",
+          "text": "回复 @极地浪潮　都行。要不先约场训练赛，看看谁先找借口？"
+        },
+        {
+          "season": 2,
+          "week": 21,
+          "author": "极地浪潮",
+          "text": "@沙暴电竞 赛前的动态我们替你翻出来了。淘汰赛赢了，今晚可以放心看评论了。"
+        }
+      ]
+    },
+    "thread": {
+      "seed": 104,
+      "season": 2,
+      "replies": [
+        {
+          "week": 1,
+          "author": "赛场周刊",
+          "role": "媒体",
+          "text": "第 2 季年度 Top 20，Fireburn 从去年的第 2 名升至第一。前 3 名依次是 Fireburn、Kiksen、Bluetide。"
+        },
+        {
+          "week": 1,
+          "author": "周末五排",
+          "role": "普通玩家",
+          "text": "Bluetide 第 3，Redecho 第 4？我自己排会把 Redecho 放前面。评委到底看重哪一项？"
+        },
+        {
+          "week": 1,
+          "author": "大屏幕下面",
+          "role": "观众",
+          "text": "Redecho 赢下 1 座 Major，为什么还排在 Bluetide 后面？"
+        },
+        {
+          "week": 2,
+          "author": "闻溪",
+          "role": "评委",
+          "text": "我更看重个人发挥。Bluetide 全年 Rating 1.07，有 8 场获评焦点，这就是我投票的理由。"
+        },
+        {
+          "week": 2,
+          "author": "Fireburn",
+          "role": "职业选手",
+          "text": "Bluetide 这个名次有道理。只是换我选队友，我先找 Redecho。"
+        },
+        {
+          "week": 3,
+          "author": "Redecho",
+          "role": "职业选手",
+          "text": "我记住这个第 4 了。下次碰上 Bluetide，希望评委也在看。"
+        }
+      ]
+    },
+    "followup": {
+      "seed": 104,
+      "year": 3,
+      "week": 28,
+      "text": "BLAST Open Melbourne Season 5 · 小组赛，Bluetide 随 极地浪潮 击败了 Redecho 效力的 Sovereign。第 2 季 Top 20 公布那天说要等这场的人，可以回来交作业了。"
+    },
+    "challengeResult": {
+      "seed": 104,
+      "season": 2,
+      "year": 3,
+      "week": 28,
+      "challenge": "我记住这个第 4 了。下次碰上 Bluetide，希望评委也在看。",
+      "result": "BLAST Open Melbourne Season 5 · 小组赛，Bluetide 随 极地浪潮 击败了 Redecho 效力的 Sovereign。"
+    },
+    "transfer": {
+      "seed": 104,
+      "originSeason": 4,
+      "origin": "BLAST Open Atlanta Season 7决赛，Neon Dynasty 战胜了 江龙战队。Naomei 和 Batat 分获胜方与败方 MVP。",
+      "players": [
+        "Naomei",
+        "Batat"
+      ],
+      "from": [
+        "Neon Dynasty",
+        "江龙战队"
+      ],
+      "to": [
+        "Neon Dynasty",
+        "沙暴电竞"
+      ],
+      "year": 5,
+      "week": 2,
+      "result": "StarLadder StarSeries S7 · 半决赛，Naomei 随 Neon Dynasty 击败了 Batat 效力的 沙暴电竞。"
+    },
+    "withoutTrophy": {
+      "seed": 104,
+      "season": 5,
+      "player": "Fireburn",
+      "rank": 1,
+      "rating": 1.2,
+      "matches": 23
+    }
+  },
+  "performanceMs": {
+    "ticks": 7696,
+    "median": 6.82,
+    "p95": 25.42,
+    "p99": 81.12,
+    "total": 78880
+  }
+}

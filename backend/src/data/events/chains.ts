@@ -360,7 +360,7 @@ export const CHAIN_EVENTS: EventDef[] = [
     stages: ['second', 'pro'],
     difficulty: 4,
     weight: 1.0,
-    requireTags: ['dirty-money'],
+    requireTags: ['has-team', 'dirty-money'],
     choices: [
       {
         id: 'lay-low',
@@ -615,7 +615,7 @@ export const CHAIN_EVENTS: EventDef[] = [
     stages: ['pro'],
     difficulty: 3,
     weight: 1.0,
-    requireTags: ['fan-favorite'],
+    requireTags: ['has-team', 'has-agent', 'fan-favorite'],
     choices: [
       {
         id: 'accept-full',
@@ -728,7 +728,7 @@ export const CHAIN_EVENTS: EventDef[] = [
     stages: ['pro'],
     difficulty: 3,
     weight: 1.0,
-    requireTags: ['grand-final-loss'],
+    requireTags: ['has-team', 'grand-final-loss'],
     choices: [
       {
         id: 'review-improve',
@@ -950,7 +950,7 @@ export const CHAIN_EVENTS: EventDef[] = [
     stages: ['second', 'pro'],
     difficulty: 3,
     weight: 0.18,
-    requireTags: ['main-awper'],
+    requireTags: ['has-team', 'main-awper'],
     forbidTags: ['awper-training-cd'],
     choices: [
       {
@@ -1130,7 +1130,7 @@ export const CHAIN_EVENTS: EventDef[] = [
     stages: ['pro'],
     difficulty: 3,
     weight: 1.0,
-    requireTags: ['media-backlash'],
+    requireTags: ['has-team', 'media-backlash'],
     choices: [
       {
         id: 'public-apology',
@@ -1651,35 +1651,24 @@ export const CHAIN_EVENTS: EventDef[] = [
   {
     id: 'chain-club-youth-score',
     type: 'tryout',
-    title: '青训回复',
-    narrative:
-      '你收到了青训战队的回复。对方没有让你跑流程，而是直接给了一个结果。',
+    title: '青训战队来信',
+    narrative: '你投递简历的青训战队发来了一封邮件。教练组已经看过你的资料，回复就在信里。',
     stages: ['rookie'],
-    difficulty: 2,
+    difficulty: 0,
     weight: 10,
     requireTags: ['application-youth-score-ready'],
     choices: [
       {
         id: 'read-score',
-        label: '打开结果',
-        description: '看看这次申请算出来是什么。',
+        label: '打开回信',
+        description: '查看青训申请结果。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
           dc: 0,
         },
-        success: {
-          narrative: '系统提示：青训申请结果已确认。',
-          tags: {
-            remove: ['application-youth-score-ready'],
-          },
-        },
-        failure: {
-          narrative: '系统提示：青训申请结果已确认。',
-          tags: {
-            remove: ['application-youth-score-ready'],
-          },
-        },
+        success: { narrative: '青训战队向你发出了邀请。' },
+        failure: { narrative: '这次青训申请没有通过。' },
       },
     ],
   },
@@ -2032,8 +2021,8 @@ export const CHAIN_EVENTS: EventDef[] = [
     choices: [
       {
         id: 'renew-stay',
-        label: '签字续约：维持现状',
-        description: '安心打球，不折腾。',
+        label: '接受新报价',
+        description: '按新报价续签 48 周。职业队可在下个行动周选择薪资和奖金方案。',
         check: {
           primary: 'mentality',
           dc: 7,
@@ -2041,7 +2030,7 @@ export const CHAIN_EVENTS: EventDef[] = [
           traitPenalties: { ego: 1 },
         },
         success: {
-          narrative: '你在合同上签了字，一切照旧。经纪人笑着说"明智的选择"。',
+          narrative: '你在新合同上签了字。经纪人笑着说"明智的选择"。',
           stateDelta: {
             stress: -5,
           },
@@ -2062,7 +2051,7 @@ export const CHAIN_EVENTS: EventDef[] = [
       {
         id: 'negotiate-raise',
         label: '要求加薪',
-        description: '你在队里的表现配得上更多。',
+        description: '争取月薪上涨 10%，谈判失败则按新报价续约。',
         check: {
           primary: 'experience',
           secondary: 'intelligence',
@@ -2071,20 +2060,17 @@ export const CHAIN_EVENTS: EventDef[] = [
           traitPenalties: { support: 1 },
         },
         success: {
-          narrative: '经纪人为你争取到了更高的周薪。俱乐部虽然不情愿，但知道你的价值。',
+          narrative: '经纪人为你争取到了更高的月薪。俱乐部虽然不情愿，但知道你的价值。',
           stateDelta: {
             feel: 1,
             stress: -5,
-          },
-          resourceDelta: {
-            money: 20,
           },
           tags: {
             cooldowns: { 'contract-cd': 48 },
           },
         },
         failure: {
-          narrative: '谈判桌上气氛不太对。俱乐部拒绝了你的要求，说"维持原样"已经是最好的方案。',
+          narrative: '俱乐部拒绝了加薪要求，你最终按新报价续约。',
           stateDelta: {
             feel: -0.5,
             stress: 10,
@@ -2285,7 +2271,7 @@ export const CHAIN_EVENTS: EventDef[] = [
     type: 'tryout',
     title: '有一封未署名的邮件',
     narrative:
-      '邮件里没有太多内容——"我们有兴趣。"落款是那支你一直在看榜单的、比你当前俱乐部高一档的战队。',
+      '邮件里没有太多内容。对方看过你的比赛，想约你聊聊转会。',
     stages: ['youth', 'second', 'pro'],
     difficulty: 3,
     weight: 0,
@@ -2304,7 +2290,7 @@ export const CHAIN_EVENTS: EventDef[] = [
           traitPenalties: { support: 2, selfless: 1 },
         },
         success: {
-          narrative: '对方给出的条件比你现在的合同好一截。经纪人已经开始起草意向书了。',
+          narrative: '对方已发来正式邀请。你可以先看合同，再决定是否转会。',
           stateDelta: {
             stress: -5,
           },
@@ -2420,7 +2406,7 @@ export const CHAIN_EVENTS: EventDef[] = [
     id: 'chain-rival-poach',
     type: 'team',
     title: '挖角邀约',
-    narrative: '一支更高级别的俱乐部主动找到你，对方表示对你的成绩印象深刻，希望你考虑加入他们。',
+    narrative: '另一家俱乐部主动找到你，对方看过你的比赛，希望你考虑加入他们。',
     stages: ['youth', 'second', 'pro'],
     difficulty: 2,
     weight: 2,
@@ -2433,7 +2419,7 @@ export const CHAIN_EVENTS: EventDef[] = [
         description: '不承诺什么，先了解一下对方的诚意。',
         check: { primary: 'mentality', dc: 5, traitBonuses: { tactical: 1, igl: 1 } },
         success: {
-          narrative: '对方开出了让你心动的条件——更高的薪资、更好的平台。你需要认真考虑。',
+          narrative: '对方已发来正式邀请。你可以先看合同，再决定是否转会。',
           tags: {
             cooldowns: { 'poach-cd': 16 },
           },
@@ -2460,7 +2446,7 @@ export const CHAIN_EVENTS: EventDef[] = [
           },
         },
         failure: {
-          narrative: '你拒绝了，但内心还是有些纠结。毕竟那是一个更大的舞台。',
+          narrative: '你拒绝了，但内心还是有些纠结，不知道自己错过了什么样的机会。',
           stateDelta: {
             stress: 5,
           },
@@ -2838,7 +2824,7 @@ export const CHAIN_EVENTS: EventDef[] = [
     id: 'chain-old-teammate-contact',
     type: 'life',
     title: '老朋友的问候',
-    narrative: '手机亮了一下。是 {teammate0}——你之前的队友，好久没联系了。消息只有一行："最近还好吗？看到你的比赛了。"',
+    narrative: '一个很久没联系的前队友发来消息。「最近还好吗？刚翻到咱们以前的比赛录像，想起你了。」',
     stages: ['youth', 'second', 'pro'],
     difficulty: 1,
     weight: 2,
@@ -2855,7 +2841,7 @@ export const CHAIN_EVENTS: EventDef[] = [
           traitBonuses: { support: 2, selfless: 1 },
         },
         success: {
-          narrative: '你们聊了一个多小时。{teammate0} 现在也还不错，还说有些队伍在打听你的近况。',
+          narrative: '你们聊了一个多小时。他最近过得不错，还说有队伍在打听你的近况。',
           stateDelta: {
             stress: -10,
           },

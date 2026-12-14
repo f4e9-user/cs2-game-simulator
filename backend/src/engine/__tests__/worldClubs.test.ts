@@ -1,6 +1,8 @@
+import { WEEKS_PER_YEAR } from '../constants.js';
 import { describe, expect, it } from 'vitest';
 import { getTournament } from '../../data/tournaments.js';
 import { getEventById } from '../../data/events/index.js';
+import { SessionRepo } from '../../storage/d1.js';
 import { createSession, initPlayer, respondTeamOffer, applyChoice } from '../gameEngine.js';
 import {
   assignPendingMatchOpponent,
@@ -14,6 +16,7 @@ import {
   tickWorldClubRuntimes,
 } from '../worldClubs.js';
 import { createTournamentInstance } from '../tournamentInstance.js';
+import { evaluateStagePressure } from '../stageProgression.js';
 import type { PendingMatch } from '../../types.js';
 import { toPublicEvent } from '../events.js';
 
@@ -37,7 +40,7 @@ describe('world club runtime', () => {
     const initialized = ensureWorldClubPool(session());
 
     expect(initialized.worldClubsVersion).toBe(2);
-    expect(initialized.worldClubs?.activeClubIds).toContain('club-rival-semi');
+    expect(initialized.worldClubs?.activeClubIds).not.toContain('club-rival-semi');
     expect(initialized.worldClubs?.relevantClubIds).toContain('club-local-wolves');
     expect(initialized.worldClubs?.runtimeByClubId).toEqual({});
   });
@@ -58,7 +61,7 @@ describe('world club runtime', () => {
     const starter = runtime.fullRoster[0]!;
 
     expect(starter.clubId).toBe('club-cyber-academy');
-    expect(starter.region).toBe('亚太');
+    expect(starter.region).toBe('中国');
     expect(starter.age).toBeGreaterThanOrEqual(16);
     expect(starter.age).toBeLessThanOrEqual(24);
     expect(starter.stats.constitution).toBeTypeOf('number');
@@ -84,8 +87,8 @@ describe('world club runtime', () => {
         ...session().player,
         team: {
           clubId: 'club-cyber-academy',
-          name: '赛博学院',
-          tag: 'CYA',
+          name: '龙腾电竞青训',
+          tag: 'DRGJ',
           region: '亚太',
           tier: 'youth' as const,
           monthlySalary: 10,
@@ -112,8 +115,8 @@ describe('world club runtime', () => {
   it('applies club identity to initial runtime state', () => {
     const s = session();
     const legacy = previewClubRuntime(s, 'club-zenith-legacy');
-    const capital = previewClubRuntime(s, 'club-meteor-prime');
-    const fallen = previewClubRuntime(s, 'club-steppe-titan');
+    const capital = previewClubRuntime(s, 'club-gilded-kite');
+    const fallen = previewClubRuntime(s, 'club-meteor-prime');
 
     expect(legacy.clubTrust).toBeGreaterThanOrEqual(64);
     expect(legacy.rosterStability).toBeGreaterThanOrEqual(66);
@@ -185,8 +188,8 @@ describe('world club runtime', () => {
         ...baseSession.player,
         team: {
           clubId: 'club-cyber-academy',
-          name: '赛博学院',
-          tag: 'CYA',
+          name: '龙腾电竞青训',
+          tag: 'DRGJ',
           region: '亚太',
           tier: 'youth' as const,
           monthlySalary: 10,
@@ -208,8 +211,8 @@ describe('world club runtime', () => {
     const runtime = activated.worldClubs!.runtimeByClubId['club-cyber-academy']!;
     const offer = {
       clubId: 'club-cyber-academy',
-      clubName: '赛博学院',
-      tag: 'CYA',
+      clubName: '龙腾电竞青训',
+      tag: 'DRGJ',
       tier: 'youth' as const,
       region: '亚太',
       monthlySalary: 10,
@@ -235,8 +238,8 @@ describe('world club runtime', () => {
     const activated = activateClubRuntime(session(), 'club-cyber-academy', 'test');
     const offer = {
       clubId: 'club-cyber-academy',
-      clubName: '赛博学院',
-      tag: 'CYA',
+      clubName: '龙腾电竞青训',
+      tag: 'DRGJ',
       tier: 'youth' as const,
       region: '亚太',
       monthlySalary: 10,
@@ -266,6 +269,7 @@ describe('world club runtime', () => {
       player: {
         ...activated.player,
         year: previousSeason + 1,
+        week: 2,
         round: 49,
       },
       worldClubs: {
@@ -285,6 +289,9 @@ describe('world club runtime', () => {
     const rolledRuntime = nextSeason.worldClubs?.runtimeByClubId['club-cyber-academy'];
     expect(nextSeason.worldClubs?.season).toBe(previousSeason + 1);
     expect(summary?.season).toBe(previousSeason);
+    expect(summary?.clubTable).toContainEqual(expect.objectContaining({
+      clubId: 'club-cyber-academy', points: 40, tier: 'youth',
+    }));
     expect(summary?.promotedClubIds).toContain('club-cyber-academy');
     expect(rolledRuntime?.activeStorylines).toContain('promoted-after-breakout-season');
     expect(rolledRuntime?.seasonPoints).toBe(0);
@@ -297,9 +304,9 @@ describe('world club runtime', () => {
       player: {
         ...baseSession.player,
         team: {
-          clubId: 'club-meteor-prime',
-          name: 'Meteor Prime',
-          tag: 'MTP',
+          clubId: 'club-gilded-kite',
+          name: 'Gilded Kite',
+          tag: 'GKT',
           region: '欧洲',
           tier: 'top' as const,
           monthlySalary: 100,
@@ -307,11 +314,11 @@ describe('world club runtime', () => {
           seasonGoal: undefined,
         },
       },
-    }, 'club-meteor-prime', 'test');
-    const runtime = activated.worldClubs!.runtimeByClubId['club-meteor-prime']!;
+    }, 'club-gilded-kite', 'test');
+    const runtime = activated.worldClubs!.runtimeByClubId['club-gilded-kite']!;
     const previousSeason = activated.worldClubs!.season;
     const goal = {
-      id: 'club-meteor-prime:1:reach-s-event',
+      id: 'club-gilded-kite:1:reach-s-event',
       type: 'reach-s-event' as const,
       label: '打进 S 级赛事',
       season: previousSeason,
@@ -337,7 +344,7 @@ describe('world club runtime', () => {
         ...activated.worldClubs!,
         runtimeByClubId: {
           ...activated.worldClubs!.runtimeByClubId,
-          'club-meteor-prime': {
+          'club-gilded-kite': {
             ...runtime,
             seasonGoal: goal,
             managementPatience: 60,
@@ -347,7 +354,7 @@ describe('world club runtime', () => {
       },
     }, 49, 'round');
 
-    const rolledRuntime = nextSeason.worldClubs?.runtimeByClubId['club-meteor-prime'];
+    const rolledRuntime = nextSeason.worldClubs?.runtimeByClubId['club-gilded-kite'];
     expect(rolledRuntime?.seasonGoal?.season).toBe(previousSeason + 1);
     expect(rolledRuntime?.rebuildPressure).toBeGreaterThan(0);
     expect(rolledRuntime?.managementPatience).toBeLessThan(60);
@@ -361,10 +368,11 @@ describe('world club runtime', () => {
       ...baseSession,
       player: {
         ...baseSession.player,
+        promotionPending: 'second',
         team: {
           clubId: 'club-cyber-academy',
-          name: '赛博学院',
-          tag: 'CYA',
+          name: '龙腾电竞青训',
+          tag: 'DRGJ',
           region: '亚太',
           tier: 'youth' as const,
           monthlySalary: 10,
@@ -412,6 +420,8 @@ describe('world club runtime', () => {
     expect(nextSeason.worldClubs?.runtimeByClubId['club-cyber-academy']?.tier).toBe('semi-pro');
     expect(nextSeason.player.team?.tier).toBe('semi-pro');
     expect(nextSeason.player.stage).toBe('second');
+    expect(nextSeason.player.promotionPending).toBeNull();
+    expect(nextSeason.worldClubs!.runtimeByClubId['club-cyber-academy']!.baselineVrsScore).toBeGreaterThanOrEqual(8);
     expect(nextSeason.player.team?.monthlySalary).toBe(20);
     expect(nextSeason.player.team?.lastTierChange).toMatchObject({
       season: previousSeason,
@@ -483,6 +493,31 @@ describe('world club runtime', () => {
     });
   });
 
+  it('keeps a paid cross-year registration and moves the ranking baseline into the new division', () => {
+    const base = activateClubRuntime(session(), 'club-rising-force', 'test');
+    base.player.team = {
+      clubId: 'club-rising-force', name: '崛起之力', tag: 'RF', region: '亚太',
+      tier: 'semi-pro', monthlySalary: 40, joinedRound: 6,
+    };
+    base.player.stage = 'second';
+    const runtime = base.worldClubs!.runtimeByClubId['club-rising-force']!;
+    Object.assign(runtime, { baselineVrsScore: 18, seasonPoints: 40, currentForm: 35 });
+    const tournament = getTournament('y2-a-01')!;
+    const draw = createTournamentInstance(base, tournament, { playerEntry: true });
+    base.activeTournamentInstance = draw;
+    base.player.pendingMatch = {
+      tournamentId: tournament.id, tournamentInstanceId: draw.id, tier: 'a', name: tournament.name,
+      stageIndex: 0, resolveYear: 2, resolveWeek: 13, qualificationSlotUsed: 'a-main', qualificationSlotOwner: 'team',
+    };
+    Object.assign(base.player, { year: 2, week: 1, round: 48 });
+    const next = tickWorldClubRuntimes(base, 48);
+    expect(next.player.team?.tier).toBe('pro');
+    expect(next.worldClubs!.runtimeByClubId['club-rising-force']!.baselineVrsScore).toBeGreaterThanOrEqual(45);
+    expect(next.player.pendingMatch).toEqual(base.player.pendingMatch);
+    expect(next.activeTournamentInstance?.id).toBe(draw.id);
+    expect(next.player.teamQualificationSlots).toEqual({});
+  });
+
   it('records watch-level stage pressure at season rollover', () => {
     const baseSession = session();
     const activated = activateClubRuntime({
@@ -495,8 +530,8 @@ describe('world club runtime', () => {
         round: 49,
         team: {
           clubId: 'club-cyber-academy',
-          name: '赛博学院',
-          tag: 'CYA',
+          name: '龙腾电竞青训',
+          tag: 'DRGJ',
           region: '亚太',
           tier: 'youth' as const,
           monthlySalary: 10,
@@ -546,6 +581,14 @@ describe('world club runtime', () => {
       score: 3,
       season: 2,
     });
+    const pressure = (ids: string[], choiceId = 'match-play') => evaluateStagePressure({
+      ...activated,
+      history: ids.map((eventId) => ({ ...activated.history[0]!, eventId, choiceId })),
+    }, activated.player, { resultSeason: 1 }).pressure;
+    expect(pressure(['tournament-y1-a-01--1', 'tournament-y1-a-01--1', 'tournament-y1-a-02--0']).score).toBe(2);
+    expect(pressure(['tournament-y1-a-01--3', 'tournament-y1-a-02--2', 'tournament-y1-a-03--2']).score).toBe(0);
+    expect(pressure(['tourney-injury-y1-a-01-2'], 'play-injured').score).toBe(0);
+    expect(pressure(['tourney-injury-y1-a-01-2'], 'forfeit-injury').score).toBe(2);
     expect(nextSeason.weeklyNews?.some((item) => item.eventId.startsWith('stage-pressure:'))).toBe(true);
   });
 
@@ -773,16 +816,18 @@ describe('world club runtime', () => {
     expect(nextSeason.weeklyNews?.some((item) => item.eventId.startsWith('stage-pressure:'))).toBe(true);
   });
 
-  it('ticks rival mapped clubs as active world clubs', () => {
+  it('starts with an empty rivalry history and no artificial league entries', () => {
     const base = ensureWorldClubPool(session());
     const ticked = tickWorldClubRuntimes(base, 12, 'round');
 
-    expect(ticked.worldClubs?.activeClubIds).toContain('club-rival-semi');
-    expect(ticked.worldClubs?.runtimeByClubId['club-rival-semi']).toBeDefined();
+    expect(base.player.rivals).toEqual([]);
+    expect(ticked.worldClubs?.activeClubIds).not.toContain('club-rival-semi');
+    expect(ticked.worldClubs?.runtimeByClubId['club-rival-semi']).toBeUndefined();
   });
 
   it('materializes rival mapped clubs with generated display identity', () => {
     const base = session();
+    base.player.rivals = [{ name: 'EchoForce', tag: 'ECF', region: 'EU' }];
     const activated = activateClubRuntime(base, 'club-rival-semi', 'test');
     const runtime = activated.worldClubs!.runtimeByClubId['club-rival-semi']!;
     const rival = base.player.rivals[0]!;
@@ -792,6 +837,51 @@ describe('world club runtime', () => {
     expect(runtime.displayRegion).toBe(rival.region);
     expect(runtime.displayName).not.toBe('（对手映射）');
     expect(runtime.displayTag).not.toBe('???');
+    expect(runtime.fullRoster.every((teammate) => teammate.region === rival.region)).toBe(true);
+    const handles = runtime.fullRoster.filter((teammate) => teammate.name.includes('_'));
+    expect(handles.length).toBeGreaterThan(0);
+    expect(handles.every((teammate) => teammate.name.startsWith(`${rival.tag}_`))).toBe(true);
+  });
+
+  it('retires placeholder opponents without deleting an outstanding offer or manufacturing a rivalry', () => {
+    const legacy = session();
+    legacy.player.rivals = [{ name:'EchoForce', tag:'ECF', region:'EU' }];
+    const old = activateClubRuntime(legacy, 'club-rival-semi', 'test');
+    const offered = tickWorldClubRuntimes({ ...old, player: { ...old.player,
+      pendingOffer: { clubId: 'club-rival-semi', clubName: 'EchoForce', tag: 'ECF', region: 'EU', tier: 'semi-pro', monthlySalary: 30 },
+    } }, 12);
+    expect(offered.worldClubs?.activeClubIds).toContain('club-rival-semi');
+    const next = tickWorldClubRuntimes(old, 12);
+    expect(next.worldClubs?.activeClubIds).not.toContain('club-rival-semi');
+    expect(next.worldClubs?.runtimeByClubId['club-rival-semi']).toBeUndefined();
+    expect(next.player.rivals).toEqual([]);
+    expect(old.worldClubs?.runtimeByClubId['club-rival-semi']?.displayName).toBe('EchoForce');
+  });
+
+  it('restores the club prefix on an old rival teammate without rerolling the roster', async () => {
+    const base = session();
+    const clubId = 'club-rival-semi';
+    base.player.rivals[0] = { name: 'EchoForce', tag: 'ECF', region: 'EU' };
+    const save = activateClubRuntime(base, clubId, 'test');
+    const runtime = save.worldClubs!.runtimeByClubId[clubId]!;
+    const member = runtime.fullRoster[1]!;
+    member.name = '???_Blitz2';
+    member.region = '???';
+    save.player.pendingOffer = {
+      clubId, clubName: 'EchoForce', tag: 'ECF', region: 'EU', tier: 'semi-pro', monthlySalary: 30,
+    };
+    save.player = respondTeamOffer(save, true);
+    const original = save.player.roster![1]!;
+    expect(original.name).toBe('???_Blitz2');
+    save.leaderboard = [{ clubId, name: 'EchoForce', tag: 'ECF', region: 'EU', points: 30, isPlayer: true, players: [original.name] }];
+    const db = {
+      prepare: () => ({ bind: () => ({ first: async () => ({ data: JSON.stringify(save) }) }) }),
+    } as unknown as D1Database;
+    const restored = await new SessionRepo(db).load(save.id);
+    expect(restored?.player.roster?.[1]).toEqual({ ...original, name: 'ECF_Blitz2' });
+    expect(restored?.player.roster?.[0]).toEqual(save.player.roster![0]);
+    expect(restored?.worldClubs?.runtimeByClubId[clubId]?.fullRoster[1]).toEqual({ ...member, name: 'ECF_Blitz2', region: 'EU' });
+    expect(restored?.leaderboard[0]?.players).toEqual(['ECF_Blitz2']);
   });
 
   it('creates pro and top clubs with tier-appropriate baseline VRS', () => {
@@ -824,8 +914,8 @@ describe('world club runtime', () => {
         ...baseSession.player,
         team: {
           clubId: 'club-cyber-academy',
-          name: '赛博学院',
-          tag: 'CYA',
+          name: '龙腾电竞青训',
+          tag: 'DRGJ',
           region: '亚太',
           tier: 'youth' as const,
           monthlySalary: 10,
@@ -897,9 +987,10 @@ describe('world club runtime', () => {
       player: {
         ...baseSession.player,
         stage: 'youth' as const,
-        round: 48,
+        round: WEEKS_PER_YEAR,
         year: 1,
-        week: 48,
+        week: WEEKS_PER_YEAR,
+        day: 8,
         forceMatchResult: 'win' as const,
         stats: {
           ...baseSession.player.stats,
@@ -910,8 +1001,8 @@ describe('world club runtime', () => {
         },
         team: {
           clubId: 'club-cyber-academy',
-          name: '赛博学院',
-          tag: 'CYA',
+          name: '龙腾电竞青训',
+          tag: 'DRGJ',
           region: '亚太',
           tier: 'youth' as const,
           monthlySalary: 10,
@@ -923,7 +1014,8 @@ describe('world club runtime', () => {
           name: tournament.displayName,
           displayName: tournament.displayName,
           resolveYear: 1,
-          resolveWeek: 48,
+          resolveWeek: WEEKS_PER_YEAR,
+          resolveDay: 8,
           stageIndex: tournament.bracket.length - 1,
         },
       },

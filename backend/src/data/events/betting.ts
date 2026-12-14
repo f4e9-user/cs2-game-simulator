@@ -50,6 +50,7 @@ export const BETTING_EVENTS: EventDef[] = [
     stages: ['second', 'pro'],
     difficulty: 2,
     weight: 0.4,
+    requireTags: ['has-team'],
     choices: [
       {
         id: 'bet-big',
@@ -134,6 +135,7 @@ export const BETTING_EVENTS: EventDef[] = [
     stages: ['second', 'pro'],
     difficulty: 3,
     weight: 0.3,
+    requireTags: ['has-team'],
     choices: [
       {
         id: 'bet-big',
@@ -222,6 +224,7 @@ export const BETTING_EVENTS: EventDef[] = [
     stages: ['pro'],
     difficulty: 4,
     weight: 0.2,
+    requireTags: ['has-team'],
     choices: [
       {
         id: 'bet-big',

@@ -1,5 +1,8 @@
 import type { EventDef, EventType, Player, RoundResult } from '../types.js';
+import type { DirectorProposal } from '../engine/worldDirector.js';
 import { validateAiEvents } from '../validation/guard.js';
+import { personalScope, safeProse } from './contentGuard.js';
+import { isFinishedMatch } from './summary.js';
 
 export const AI_EVENT_CACHE_KEY_PREFIX = 'ai-events-v2';
 export const LEGACY_AI_EVENT_CACHE_KEY_PREFIX = 'ai-events';
@@ -38,6 +41,8 @@ export interface CachedAiEvent {
 }
 
 export interface AiEventCacheEnvelope {
+  /** Request-local only. Persisted separately from the live event and its use counters. */
+  director?: DirectorProposal;
   version: typeof AI_EVENT_CACHE_VERSION;
   active: CachedAiEvent | null;
   entries: CachedAiEvent[];
@@ -58,6 +63,20 @@ export function aiEventCacheKey(sessionId: string): string {
   return `${AI_EVENT_CACHE_KEY_PREFIX}:${sessionId}`;
 }
 
+export function directorKey(sessionId: string, round: number): string {
+  return `world-plan:v1:${sessionId}:${round}`;
+}
+
+export async function loadProposal(kv: KVNamespace, sessionId: string, round: number): Promise<DirectorProposal | undefined> {
+  try {
+    const raw = await kv.get(directorKey(sessionId, round));
+    const p = raw && JSON.parse(raw);
+    if (p?.round !== round || !['academy', 'core', 'rebuild'].includes(p.kind) ||
+        typeof p.clubId !== 'string' || (p.personId !== undefined && typeof p.personId !== 'string')) return;
+    return { round, kind: p.kind, clubId: p.clubId, personId: p.personId };
+  } catch { return; }
+}
+
 export function legacyAiEventCacheKey(sessionId: string): string {
   return `${LEGACY_AI_EVENT_CACHE_KEY_PREFIX}:${sessionId}`;
 }
@@ -71,7 +90,7 @@ export function emptyAiEventCache(): AiEventCacheEnvelope {
 }
 
 export function createAiEventTriggerSnapshot(player: Player, history: RoundResult[] = []): AiEventTriggerSnapshot {
-  const lastMatch = [...history].reverse().find((r) => r.eventId.startsWith('tournament-') || r.eventType === 'match');
+  const lastMatch = [...history].reverse().find(isFinishedMatch);
   return {
     stress: player.stress ?? 0,
     fatigue: player.volatile?.fatigue ?? 0,
@@ -317,6 +336,8 @@ function pruneAiEventEntries(entries: CachedAiEvent[], player: Player): CachedAi
   const round = player.round ?? 0;
   return dedupeCachedEntries(entries).filter((entry) => {
     if (entry.meta.usedCount >= AI_EVENT_MAX_USES) return false;
+    // /choice records use before resolving a follow-up. Keep its definition for that round.
+    if (entry.event.id.startsWith('ai-world-') && entry.meta.usedCount > 0 && entry.meta.lastPickedRound !== round) return false;
     if (round - entry.meta.generatedRound > AI_EVENT_TTL_ROUNDS) return false;
     return true;
   });
@@ -351,6 +372,20 @@ function aiEventWeightMultiplier(entry: CachedAiEvent, player: Player, history: 
 
   if (!event.stages.includes(player.stage)) return 0;
   if (meta.usedCount >= AI_EVENT_MAX_USES) return 0;
+  // Local stories describe a specific moment. Legacy array caches have no use counters.
+  if (event.id.startsWith('ai-world-') &&
+      (meta.usedCount > 0 || meta.lastPickedRound !== null || history.some(r => r.eventId === event.id))) return 0;
+  if (event.id.startsWith('ai-world-')) {
+    const invitation = event.choices.find(c => c.id.startsWith('practice:'));
+    if (invitation && (player.director?.promise || player.restRounds > 0 ||
+        !player.roster?.some(tm => 'practice:' + tm.id === invitation.id))) return 0;
+    // Reject old, unplayed stories that gave a player managerial powers.
+    // A validated engine memory can contain the historical result verbatim.
+    const scene = event.narrative.split('\n').filter(line =>
+      !player.director?.memories.some(m => line === '回忆里，' + m.text)).join('\n');
+    const lines = [event.title, scene, ...event.choices.flatMap(c => [c.label, c.success.narrative, c.failure.narrative])];
+    if (lines.some(line => !personalScope(line, player) || !safeProse(line, player))) return 0;
+  }
   if (meta.lastPickedRound !== null && round - meta.lastPickedRound < AI_EVENT_PICK_COOLDOWN) return 0;
   if (round - meta.generatedRound > AI_EVENT_TTL_ROUNDS) return 0;
   if (event.requireTags?.some((tag) => !synthTags.has(tag))) return 0;
@@ -371,8 +406,8 @@ function relevanceScore(meta: AiEventMeta, player: Player, history: RoundResult[
   const fame = player.fame ?? 0;
   const teamTrust = player.team ? player.teamTrust ?? 50 : null;
   const recent = history.slice(-3);
-  const recentMatch = recent.some((r) => r.eventId.startsWith('tournament-') || r.eventType === 'match');
-  const recentLoss = recent.some((r) => (r.eventId.startsWith('tournament-') || r.eventType === 'match') && !r.success);
+  const recentMatch = recent.some(isFinishedMatch);
+  const recentLoss = recent.some((r) => isFinishedMatch(r) && !r.success);
   const recentFameChange = recent.some((r) => Math.abs(r.fameChange ?? 0) >= 8);
   const recentHighPressure = recent.some((r) => Math.abs(r.stressChange ?? 0) >= 10 || (r.eventType === 'match' && !r.success));
 
